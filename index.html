@@ -1,13 +1,12 @@
 
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#171923">
-  <title>オンライン人狼</title>
-  <link rel="stylesheet" href="/css/style.css">
+  <title>ONLINE WEREWOLF</title>
+  <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
   <header class="topbar">
@@ -16,6 +15,7 @@
   </header>
 
   <main>
+    <!-- ログイン -->
     <section id="login-screen" class="panel">
       <h2>プレイヤー登録</h2>
       <p>ゲーム内で使用する名前を入力してください。</p>
@@ -24,6 +24,7 @@
       <p id="login-message" class="message"></p>
     </section>
 
+    <!-- ロビー -->
     <section id="lobby-screen" class="panel hidden">
       <div class="section-heading">
         <h2>ロビー</h2>
@@ -61,12 +62,14 @@
         </select>
 
         <button id="create-room-button">作成する</button>
+        <button id="back-from-create" class="secondary-button">戻る</button>
       </div>
 
       <div id="join-room-area" class="sub-panel hidden">
         <h3>コードで参加</h3>
         <input id="room-code-input" maxlength="8" placeholder="部屋コード">
         <button id="join-room-button">参加する</button>
+        <button id="back-from-join" class="secondary-button">戻る</button>
       </div>
 
       <div class="section-heading">
@@ -74,13 +77,11 @@
         <button id="refresh-rooms" class="small-button">更新</button>
       </div>
 
-      <div id="room-list">
-        読み込み中...
-      </div>
-
+      <div id="room-list">読み込み中...</div>
       <p id="lobby-message" class="message"></p>
     </section>
 
+    <!-- 待機部屋 -->
     <section id="waiting-screen" class="panel hidden">
       <h2>待機部屋</h2>
 
@@ -97,21 +98,56 @@
         <button id="start-game-button">ゲーム開始</button>
       </div>
 
-      <button id="leave-room-button" class="secondary-button">部屋を退出</button>
+      <button id="leave-room-button" class="secondary-button">
+        部屋を退出
+      </button>
+
       <p id="waiting-message" class="message"></p>
     </section>
 
+    <!-- ゲーム -->
     <section id="game-screen" class="panel hidden">
-      <h2>ゲーム画面</h2>
-      <p id="game-status">ゲームを準備しています...</p>
-      <p id="game-role">役職：未取得</p>
-      <p id="game-map">マップ：未設定</p>
-      <p class="muted">
-        ここにマップ・プレイヤー・タスク・会議などを追加していきます。
-      </p>
+      <div class="game-heading">
+        <div>
+          <h2 id="game-map-name">ゲーム</h2>
+          <p id="game-status">ゲーム中</p>
+        </div>
+        <button id="back-to-waiting" class="secondary-button">
+          待機部屋に戻る
+        </button>
+      </div>
+
+      <div class="game-info">
+        <span id="game-player-name">プレイヤー</span>
+        <span id="game-player-count">0人</span>
+      </div>
+
+      <div id="game-map" class="game-map">
+        <div class="map-label">TEST MAP</div>
+        <div class="map-room room-a">AREA A</div>
+        <div class="map-room room-b">AREA B</div>
+        <div class="map-room room-c">AREA C</div>
+        <div id="player-layer"></div>
+      </div>
+
+      <div class="game-controls">
+        <div class="dpad">
+          <button class="direction-button up" data-direction="up">▲</button>
+          <button class="direction-button left" data-direction="left">◀</button>
+          <button class="direction-button down" data-direction="down">▼</button>
+          <button class="direction-button right" data-direction="right">▶</button>
+        </div>
+
+        <div class="control-help">
+          PC：W A S D / 矢印キー<br>
+          スマホ：方向ボタンを押し続ける
+        </div>
+      </div>
+
+      <p id="movement-message" class="message"></p>
     </section>
   </main>
 
-  <script type="module" src="/js/main.js"></script>
+  <script type="module" src="./js/main.js"></script>
 </body>
 </html>
