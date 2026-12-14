@@ -1,5 +1,4 @@
 
-
 * {
   box-sizing: border-box;
 }
@@ -35,7 +34,7 @@ body {
 }
 
 main {
-  width: min(900px, 94%);
+  width: min(1000px, 94%);
   margin: 30px auto;
 }
 
@@ -79,6 +78,7 @@ button {
   cursor: pointer;
   font-size: 14px;
   font-weight: bold;
+  touch-action: manipulation;
 }
 
 button:hover {
@@ -92,6 +92,10 @@ button:disabled {
 
 .secondary-button {
   background: #555b70;
+}
+
+.secondary-button:hover {
+  background: #70778d;
 }
 
 .small-button {
@@ -131,6 +135,10 @@ button:disabled {
   border-radius: 8px;
 }
 
+.sub-panel button {
+  margin: 4px 5px 4px 0;
+}
+
 .room-card,
 .member-card {
   padding: 14px;
@@ -164,7 +172,8 @@ button:disabled {
   font-size: 13px;
 }
 
-.muted {
+.muted,
+.control-help {
   color: #a5a8b5;
   font-size: 13px;
 }
@@ -180,6 +189,205 @@ button:disabled {
 
 #start-game-button:hover {
   background: #1bb77a;
+}
+
+/* ゲーム画面 */
+
+.game-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.game-heading h2 {
+  margin-bottom: 4px;
+}
+
+.game-heading p {
+  margin-top: 0;
+  color: #a5a8b5;
+}
+
+.game-info {
+  display: flex;
+  justify-content: space-between;
+  margin: 12px 0;
+  padding: 10px;
+  background: #2b3042;
+  border-radius: 6px;
+}
+
+.game-map {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 300px;
+  overflow: hidden;
+  border: 3px solid #747c91;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at center, #66766c 0%, #485b52 65%, #34463e 100%);
+  touch-action: none;
+}
+
+.map-label {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  color: #e5e7eb;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.map-room {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e5e7eb;
+  font-size: 12px;
+  font-weight: bold;
+  background: #596b72;
+  border: 3px solid #aab8b6;
+  border-radius: 12px;
+  opacity: 0.9;
+}
+
+.room-a {
+  left: 8%;
+  top: 20%;
+  width: 25%;
+  height: 55%;
+}
+
+.room-b {
+  left: 39%;
+  top: 12%;
+  width: 24%;
+  height: 35%;
+}
+
+.room-c {
+  right: 7%;
+  bottom: 13%;
+  width: 25%;
+  height: 42%;
+}
+
+#player-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.player-token {
+  position: absolute;
+  width: 32px;
+  height: 38px;
+  transform: translate(-50%, -50%);
+  transition: left 0.12s linear, top 0.12s linear;
+  z-index: 5;
+}
+
+.player-body {
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  width: 26px;
+  height: 29px;
+  background: var(--player-color, #22c55e);
+  border: 2px solid #17202b;
+  border-radius: 12px 12px 9px 9px;
+  box-shadow: inset -4px -3px 0 #0003;
+}
+
+.player-body::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 5px;
+  width: 15px;
+  height: 9px;
+  background: #bde8ef;
+  border: 2px solid #263744;
+  border-radius: 8px;
+}
+
+.player-name {
+  position: absolute;
+  top: 39px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 5px;
+  color: white;
+  background: #111827d9;
+  border-radius: 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.player-token.is-me {
+  z-index: 10;
+}
+
+.player-token.is-me .player-body {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.game-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 35px;
+  margin-top: 20px;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: 54px 54px 54px;
+  grid-template-rows: 48px 48px;
+  gap: 5px;
+}
+
+.direction-button {
+  min-height: 48px;
+  padding: 5px;
+  font-size: 20px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  background: #5865d8;
+}
+
+.direction-button:active {
+  background: #16a36a;
+}
+
+.direction-button.up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.direction-button.left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.direction-button.down {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.direction-button.right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.control-help {
+  line-height: 1.8;
 }
 
 @media (max-width: 600px) {
@@ -206,5 +414,18 @@ button:disabled {
 
   .room-card button {
     width: 100%;
+  }
+
+  .game-map {
+    min-height: 260px;
+  }
+
+  .game-controls {
+    flex-direction: column;
+    gap: 15px;
+  }
+
+  .control-help {
+    text-align: center;
   }
 }
