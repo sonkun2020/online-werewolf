@@ -25,25 +25,65 @@
     </section>
 
     <!-- ロビー -->
-    <section id="lobby-screen" class="panel hidden">
-      <div class="section-heading">
-        <h2>ロビー</h2>
-        <span id="my-name"></span>
-      </div>
+   
+<section id="waiting-screen" class="panel hidden">
+  <div class="section-heading">
+    <h2>待機ロビー</h2>
+    <span id="lobby-player-count">0人</span>
+  </div>
 
-      <div class="menu-grid">
-        <button id="show-create-room">部屋を作る</button>
-        <button id="show-join-room">コードで参加</button>
-      </div>
+  <div class="room-info">
+    <p>部屋コード：<strong id="current-room-code">---</strong></p>
+    <p>マップ：<strong id="current-map">---</strong></p>
+    <p>話し合い時間：<strong id="current-discussion">---</strong></p>
+  </div>
 
-      <div id="create-room-area" class="sub-panel hidden">
-        <h3>部屋の作成</h3>
+  <h3>参加プレイヤー</h3>
+  <div id="member-list"></div>
 
-        <label for="room-visibility">公開設定</label>
-        <select id="room-visibility">
-          <option value="open">公開部屋</option>
-          <option value="private">プライベート部屋</option>
-        </select>
+  <div id="join-notice" class="join-notice">
+    ロビーへようこそ！
+  </div>
+
+  <h3>ロビーマップ</h3>
+  <p class="muted">ゲーム開始前に自由に移動できます。</p>
+
+  <div id="lobby-map" class="lobby-map">
+    <div class="lobby-map-label">LOBBY</div>
+    <div class="lobby-map-room lobby-room-a">LOUNGE</div>
+    <div class="lobby-map-room lobby-room-b">WAITING AREA</div>
+    <div class="lobby-map-room lobby-room-c">GATE</div>
+    <div id="lobby-player-layer"></div>
+  </div>
+
+  <div class="lobby-controls">
+    <button class="lobby-direction" data-lobby-direction="up">▲</button>
+    <div>
+      <button class="lobby-direction" data-lobby-direction="left">◀</button>
+      <button class="lobby-direction" data-lobby-direction="down">▼</button>
+      <button class="lobby-direction" data-lobby-direction="right">▶</button>
+    </div>
+    <p class="muted">PC：WASD / 矢印キー　スマホ：ボタンを押し続ける</p>
+  </div>
+
+  <div id="host-controls" class="hidden">
+    <button id="start-game-button">ゲーム開始</button>
+    <button id="delete-room-button" class="danger-button">
+      部屋を削除
+    </button>
+  </div>
+
+  <button id="resume-game-button" class="hidden">
+    ゲームに戻る
+  </button>
+
+  <button id="leave-room-button" class="secondary-button">
+    部屋を退出
+  </button>
+
+  <p id="waiting-message" class="message"></p>
+</section>
+
 
         <label for="map-select">マップ</label>
         <select id="map-select">
