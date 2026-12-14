@@ -1,1 +1,210 @@
 
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #171923;
+  color: #f4f4f5;
+  font-family: Arial, "Noto Sans JP", sans-serif;
+}
+
+.topbar {
+  min-height: 65px;
+  padding: 15px 5%;
+  background: #222635;
+  border-bottom: 1px solid #3b4052;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: 1px;
+}
+
+#connection-status {
+  font-size: 12px;
+  color: #fbbf24;
+}
+
+main {
+  width: min(900px, 94%);
+  margin: 30px auto;
+}
+
+.panel {
+  padding: 24px;
+  background: #222635;
+  border: 1px solid #3b4052;
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+
+h2 {
+  margin-top: 0;
+}
+
+h3 {
+  margin-bottom: 12px;
+}
+
+input,
+select {
+  display: block;
+  width: 100%;
+  min-height: 43px;
+  margin: 8px 0 16px;
+  padding: 10px;
+  color: #f4f4f5;
+  background: #171923;
+  border: 1px solid #555b70;
+  border-radius: 6px;
+  font-size: 15px;
+}
+
+button {
+  min-height: 42px;
+  padding: 10px 18px;
+  color: white;
+  background: #5865d8;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+button:hover {
+  background: #707cf0;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.secondary-button {
+  background: #555b70;
+}
+
+.small-button {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 20px 0 12px;
+}
+
+.section-heading h2,
+.section-heading h3 {
+  margin: 0;
+}
+
+.menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.sub-panel {
+  padding: 18px;
+  margin: 16px 0;
+  background: #2b3042;
+  border-radius: 8px;
+}
+
+.room-card,
+.member-card {
+  padding: 14px;
+  margin: 10px 0;
+  background: #2b3042;
+  border: 1px solid #454b60;
+  border-radius: 8px;
+}
+
+.room-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.room-card p,
+.member-card p {
+  margin: 5px 0;
+}
+
+.room-info {
+  padding: 12px;
+  background: #2b3042;
+  border-radius: 8px;
+}
+
+.message {
+  min-height: 20px;
+  color: #fbbf24;
+  font-size: 13px;
+}
+
+.muted {
+  color: #a5a8b5;
+  font-size: 13px;
+}
+
+#host-controls {
+  margin: 20px 0;
+}
+
+#start-game-button {
+  width: 100%;
+  background: #16a36a;
+}
+
+#start-game-button:hover {
+  background: #1bb77a;
+}
+
+@media (max-width: 600px) {
+  main {
+    margin: 16px auto;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+
+  .topbar h1 {
+    font-size: 16px;
+  }
+
+  .menu-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .room-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .room-card button {
+    width: 100%;
+  }
+}
