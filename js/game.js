@@ -11,19 +11,17 @@ let currentName = "";
 
 let players = new Map();
 let myPosition = { x: 50, y: 50 };
+
 let pressedDirections = new Set();
 let lastMoveTime = 0;
 let mobileControlsReady = false;
-const GAME_WALLS = [
-  { x: 8, y: 20, w: 25, h: 55 },
-  { x: 39, y: 12, w: 24, h: 35 },
-  { x: 68, y: 45, w: 25, h: 42 }
-];
+
+const MOVE_INTERVAL = 100;
+const MOVE_DISTANCE = 1.5;
+const PLAYER_RADIUS = 1.5;
 
 const MAP_WIDTH = 100;
 const MAP_HEIGHT = 100;
-const MOVE_INTERVAL = 100;
-const MOVE_DISTANCE = 1.5;
 
 const COLORS = [
   "#e74c3c",
@@ -43,6 +41,15 @@ const COLORS = [
   "#673ab7"
 ];
 
+/*
+ * CSSのgame-wall-a/b/cと同じ位置
+ */
+const GAME_OBSTACLES = [
+  { x: 35, y: 18, width: 4, height: 50 },
+  { x: 65, y: 18, width: 4, height: 45 },
+  { x: 42, y: 76, width: 28, height: 4 }
+];
+
 function getPlayerColor(userId) {
   let value = 0;
 
@@ -53,6 +60,34 @@ function getPlayerColor(userId) {
   return COLORS[value % COLORS.length];
 }
 
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function circleHitsRect(x, y, radius, rect) {
+  const closestX = clamp(x, rect.x, rect.x + rect.width);
+  const closestY = clamp(y, rect.y, rect.y + rect.height);
+
+  const dx = x - closestX;
+  const dy = y - closestY;
+
+  return dx * dx + dy * dy < radius * radius;
+}
+
+function canMoveTo(x, y) {
+  if (x < 2 || x > 98 || y < 5 || y > 94) {
+    return false;
+  }
+
+  for (const obstacle of GAME_OBSTACLES) {
+    if (circleHitsRect(x, y, PLAYER_RADIUS, obstacle)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function getSpawnPosition(userId) {
   let value = 0;
 
@@ -60,18 +95,58 @@ function getSpawnPosition(userId) {
     value = (value * 31 + userId.charCodeAt(i)) >>> 0;
   }
 
-  return {
-    x: 43 + (value % 14),
-    y: 88
-  };
+  const candidates = [
+    { x: 15, y: 15 },
+    { x: 25, y: 82 },
+    { x: 50, y: 55 },
+    { x: 78, y: 15 },
+    { x: 85, y: 85 },
+    { x: 50, y: 90 }
+  ];
+
+  const start = value % candidates.length;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const point = candidates[(start + i) % candidates.length];
+
+    if (canMoveTo(point.x, point.y)) {
+      return { ...point };
+    }
+  }
+
+  return { x: 10, y: 10 };
 }
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
+function moveWithCollision(dx, dy) {
+  const nextX = clamp(
+    myPosition.x + dx,
+    2,
+    98
+  );
+
+  const nextY = clamp(
+    myPosition.y + dy,
+    5,
+    94
+  );
+
+  // 横方向の判定
+  if (canMoveTo(nextX, myPosition.y)) {
+    myPosition.x = nextX;
+  }
+
+  // 縦方向の判定
+  if (canMoveTo(myPosition.x, nextY)) {
+    myPosition.y = nextY;
+  }
 }
+
+/* プレイヤー表示 */
 
 function updatePlayerPosition(player) {
-  const token = document.getElementById("player-" + player.user_id);
+  const token = document.getElementById(
+    "player-" + player.user_id
+  );
 
   if (!token) return;
 
@@ -81,10 +156,11 @@ function updatePlayerPosition(player) {
 
 function renderPlayer(player) {
   const layer = document.getElementById("player-layer");
-
   if (!layer) return;
 
-  let token = document.getElementById("player-" + player.user_id);
+  let token = document.getElementById(
+    "player-" + player.user_id
+  );
 
   if (!token) {
     token = document.createElement("div");
@@ -103,7 +179,7 @@ function renderPlayer(player) {
 
   token.classList.toggle(
     "is-me",
-    player.user_id === currentUser.id
+    player.user_id === currentUser?.id
   );
 
   token.style.setProperty(
@@ -119,7 +195,6 @@ function renderPlayer(player) {
 
 function renderAllPlayers() {
   const layer = document.getElementById("player-layer");
-
   if (!layer) return;
 
   layer.innerHTML = "";
@@ -128,9 +203,11 @@ function renderAllPlayers() {
     renderPlayer(player);
   }
 
-  document.getElementById("game-player-count").textContent =
-    players.size + "人";
+  const count = document.getElementById("game-player-count");
+  if (count) count.textContent = players.size + "人";
 }
+
+/* 位置送信 */
 
 async function sendPosition() {
   if (!movementChannel || !currentUser) return;
@@ -154,10 +231,11 @@ async function sendPosition() {
   }
 }
 
+/* 位置受信 */
+
 function receivePosition(payload) {
   if (!payload || !payload.user_id) return;
-
-  if (payload.user_id === currentUser.id) return;
+  if (payload.user_id === currentUser?.id) return;
 
   if (
     typeof payload.x !== "number" ||
@@ -177,27 +255,19 @@ function receivePosition(payload) {
   players.set(player.user_id, player);
   renderPlayer(player);
 
-  document.getElementById("game-player-count").textContent =
-    players.size + "人";
+  const count = document.getElementById("game-player-count");
+  if (count) count.textContent = players.size + "人";
 }
 
-function collidesWithWall(x, y) {
-  const radiusX = 1.8;
-  const radiusY = 3.0;
-  return GAME_WALLS.some(w =>
-    x + radiusX > w.x && x - radiusX < w.x + w.w &&
-    y + radiusY > w.y && y - radiusY < w.y + w.h
-  );
-}
+/* 自分の移動 */
 
 function movePlayer(dx, dy) {
-  if (!movementChannel) return;
+  if (!movementChannel || !currentUser) return;
 
-  const nextX = clamp(myPosition.x + dx * MOVE_DISTANCE, 2, 98);
-  const nextY = clamp(myPosition.y + dy * MOVE_DISTANCE, 5, 94);
-  // 横・縦を個別に判定し、壁に沿って移動できるようにする
-  if (!collidesWithWall(nextX, myPosition.y)) myPosition.x = nextX;
-  if (!collidesWithWall(myPosition.x, nextY)) myPosition.y = nextY;
+  moveWithCollision(
+    dx * MOVE_DISTANCE,
+    dy * MOVE_DISTANCE
+  );
 
   const me = {
     user_id: currentUser.id,
@@ -223,7 +293,6 @@ function moveFromInput() {
 
   if (dx === 0 && dy === 0) return;
 
-  // 斜め移動が速くならないようにする
   if (dx !== 0 && dy !== 0) {
     dx *= 0.7071;
     dy *= 0.7071;
@@ -236,6 +305,8 @@ function moveFromInput() {
   lastMoveTime = now;
   movePlayer(dx, dy);
 }
+
+/* キーボード */
 
 function keyToDirection(key) {
   switch (key.toLowerCase()) {
@@ -262,8 +333,21 @@ function keyToDirection(key) {
 
 function handleKeyDown(event) {
   const direction = keyToDirection(event.key);
-
   if (!direction) return;
+
+  const screen = document.getElementById("game-screen");
+
+  if (!screen || screen.classList.contains("hidden")) {
+    return;
+  }
+
+  if (
+    event.target instanceof HTMLInputElement ||
+    event.target instanceof HTMLTextAreaElement ||
+    event.target instanceof HTMLSelectElement
+  ) {
+    return;
+  }
 
   event.preventDefault();
   pressedDirections.add(direction);
@@ -271,10 +355,7 @@ function handleKeyDown(event) {
 
 function handleKeyUp(event) {
   const direction = keyToDirection(event.key);
-
-  if (!direction) return;
-
-  pressedDirections.delete(direction);
+  if (direction) pressedDirections.delete(direction);
 }
 
 function stopInput() {
@@ -293,9 +374,11 @@ function removeKeyboard() {
   window.removeEventListener("blur", stopInput);
 }
 
+/* スマホ操作 */
+
 function setupMobileControls() {
   if (mobileControlsReady) return;
-  mobileControlsReady = true;
+
   const buttons = document.querySelectorAll(".direction-button");
 
   buttons.forEach(button => {
@@ -303,7 +386,17 @@ function setupMobileControls() {
 
     button.addEventListener("pointerdown", event => {
       event.preventDefault();
-      button.setPointerCapture(event.pointerId);
+
+      const screen = document.getElementById("game-screen");
+
+      if (!screen || screen.classList.contains("hidden")) {
+        return;
+      }
+
+      try {
+        button.setPointerCapture(event.pointerId);
+      } catch (_) {}
+
       pressedDirections.add(direction);
     });
 
@@ -314,11 +407,16 @@ function setupMobileControls() {
 
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
+
     button.addEventListener("lostpointercapture", () => {
       pressedDirections.delete(direction);
     });
   });
+
+  mobileControlsReady = true;
 }
+
+/* ゲーム開始処理 */
 
 export async function startGame(roomId) {
   const token = await getAccessToken();
@@ -351,6 +449,8 @@ export async function startGame(roomId) {
 
   return data;
 }
+
+/* ゲーム画面の位置同期開始 */
 
 export async function initializeMovement(room, user, displayName) {
   await stopMovement();
@@ -399,27 +499,25 @@ export async function initializeMovement(room, user, displayName) {
   movementChannel.on(
     "broadcast",
     { event: "position" },
-    ({ payload }) => {
-      receivePosition(payload);
-    }
+    ({ payload }) => receivePosition(payload)
   );
 
   movementChannel.on(
     "broadcast",
     { event: "player_left" },
     ({ payload }) => {
-      if (payload?.user_id) {
-        players.delete(payload.user_id);
+      if (!payload?.user_id) return;
 
-        const token = document.getElementById(
-          "player-" + payload.user_id
-        );
+      players.delete(payload.user_id);
 
-        if (token) token.remove();
+      const token = document.getElementById(
+        "player-" + payload.user_id
+      );
 
-        document.getElementById("game-player-count").textContent =
-          players.size + "人";
-      }
+      if (token) token.remove();
+
+      const count = document.getElementById("game-player-count");
+      if (count) count.textContent = players.size + "人";
     }
   );
 
@@ -430,7 +528,9 @@ export async function initializeMovement(room, user, displayName) {
       }
 
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        reject(new Error("位置同期チャンネルに接続できませんでした。"));
+        reject(
+          new Error("位置同期チャンネルに接続できませんでした。")
+        );
       }
     });
   });
@@ -441,14 +541,19 @@ export async function initializeMovement(room, user, displayName) {
     sendPosition();
   }, 2000);
 
-  movementTimer = setInterval(moveFromInput, 30);
+  movementTimer = setInterval(
+    moveFromInput,
+    MOVE_INTERVAL
+  );
 
   setupKeyboard();
   setupMobileControls();
 
   document.getElementById("movement-message").textContent =
-    "オンライン位置同期中（壁・障害物あり）";
+    "オンライン位置同期中";
 }
+
+/* ゲーム画面の位置同期停止 */
 
 export async function stopMovement() {
   stopInput();
@@ -465,19 +570,26 @@ export async function stopMovement() {
   }
 
   if (movementChannel) {
-    await movementChannel.send({
-      type: "broadcast",
-      event: "player_left",
-      payload: {
-        user_id: currentUser?.id
-      }
-    });
+    if (currentUser) {
+      await movementChannel.send({
+        type: "broadcast",
+        event: "player_left",
+        payload: {
+          user_id: currentUser.id
+        }
+      });
+    }
 
     await supabase.removeChannel(movementChannel);
     movementChannel = null;
   }
 
   players.clear();
+
+  const layer = document.getElementById("player-layer");
+  if (layer) layer.innerHTML = "";
+
   currentRoom = null;
   currentUser = null;
+  currentName = "";
 }
