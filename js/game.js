@@ -13,6 +13,12 @@ let players = new Map();
 let myPosition = { x: 50, y: 50 };
 let pressedDirections = new Set();
 let lastMoveTime = 0;
+let mobileControlsReady = false;
+const GAME_WALLS = [
+  { x: 8, y: 20, w: 25, h: 55 },
+  { x: 39, y: 12, w: 24, h: 35 },
+  { x: 68, y: 45, w: 25, h: 42 }
+];
 
 const MAP_WIDTH = 100;
 const MAP_HEIGHT = 100;
@@ -55,8 +61,8 @@ function getSpawnPosition(userId) {
   }
 
   return {
-    x: 15 + (value % 70),
-    y: 20 + ((value >>> 8) % 60)
+    x: 43 + (value % 14),
+    y: 88
   };
 }
 
@@ -175,20 +181,23 @@ function receivePosition(payload) {
     players.size + "人";
 }
 
+function collidesWithWall(x, y) {
+  const radiusX = 1.8;
+  const radiusY = 3.0;
+  return GAME_WALLS.some(w =>
+    x + radiusX > w.x && x - radiusX < w.x + w.w &&
+    y + radiusY > w.y && y - radiusY < w.y + w.h
+  );
+}
+
 function movePlayer(dx, dy) {
   if (!movementChannel) return;
 
-  myPosition.x = clamp(
-    myPosition.x + dx * MOVE_DISTANCE,
-    2,
-    98
-  );
-
-  myPosition.y = clamp(
-    myPosition.y + dy * MOVE_DISTANCE,
-    5,
-    94
-  );
+  const nextX = clamp(myPosition.x + dx * MOVE_DISTANCE, 2, 98);
+  const nextY = clamp(myPosition.y + dy * MOVE_DISTANCE, 5, 94);
+  // 横・縦を個別に判定し、壁に沿って移動できるようにする
+  if (!collidesWithWall(nextX, myPosition.y)) myPosition.x = nextX;
+  if (!collidesWithWall(myPosition.x, nextY)) myPosition.y = nextY;
 
   const me = {
     user_id: currentUser.id,
@@ -285,6 +294,8 @@ function removeKeyboard() {
 }
 
 function setupMobileControls() {
+  if (mobileControlsReady) return;
+  mobileControlsReady = true;
   const buttons = document.querySelectorAll(".direction-button");
 
   buttons.forEach(button => {
@@ -436,7 +447,7 @@ export async function initializeMovement(room, user, displayName) {
   setupMobileControls();
 
   document.getElementById("movement-message").textContent =
-    "オンライン位置同期中";
+    "オンライン位置同期中（壁・障害物あり）";
 }
 
 export async function stopMovement() {
