@@ -1,6 +1,313 @@
 
-
 import { supabase, getAccessToken } from "./supabase.js";
+
+let movementChannel = null;
+let movementTimer = null;
+let heartbeatTimer = null;
+
+let currentRoom = null;
+let currentUser = null;
+let currentName = "";
+
+let players = new Map();
+let myPosition = { x: 50, y: 50 };
+let pressedDirections = new Set();
+let lastMoveTime = 0;
+
+const MAP_WIDTH = 100;
+const MAP_HEIGHT = 100;
+const MOVE_INTERVAL = 100;
+const MOVE_DISTANCE = 1.5;
+
+const COLORS = [
+  "#e74c3c",
+  "#3498db",
+  "#f1c40f",
+  "#2ecc71",
+  "#9b59b6",
+  "#e67e22",
+  "#ecf0f1",
+  "#795548",
+  "#ff69b4",
+  "#00bcd4",
+  "#8bc34a",
+  "#607d8b",
+  "#ff5722",
+  "#cddc39",
+  "#673ab7"
+];
+
+function getPlayerColor(userId) {
+  let value = 0;
+
+  for (let i = 0; i < userId.length; i++) {
+    value = (value * 31 + userId.charCodeAt(i)) >>> 0;
+  }
+
+  return COLORS[value % COLORS.length];
+}
+
+function getSpawnPosition(userId) {
+  let value = 0;
+
+  for (let i = 0; i < userId.length; i++) {
+    value = (value * 31 + userId.charCodeAt(i)) >>> 0;
+  }
+
+  return {
+    x: 15 + (value % 70),
+    y: 20 + ((value >>> 8) % 60)
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function updatePlayerPosition(player) {
+  const token = document.getElementById("player-" + player.user_id);
+
+  if (!token) return;
+
+  token.style.left = player.x + "%";
+  token.style.top = player.y + "%";
+}
+
+function renderPlayer(player) {
+  const layer = document.getElementById("player-layer");
+
+  if (!layer) return;
+
+  let token = document.getElementById("player-" + player.user_id);
+
+  if (!token) {
+    token = document.createElement("div");
+    token.id = "player-" + player.user_id;
+    token.className = "player-token";
+
+    const body = document.createElement("div");
+    body.className = "player-body";
+
+    const name = document.createElement("div");
+    name.className = "player-name";
+
+    token.append(body, name);
+    layer.appendChild(token);
+  }
+
+  token.classList.toggle(
+    "is-me",
+    player.user_id === currentUser.id
+  );
+
+  token.style.setProperty(
+    "--player-color",
+    getPlayerColor(player.user_id)
+  );
+
+  token.querySelector(".player-name").textContent =
+    player.display_name;
+
+  updatePlayerPosition(player);
+}
+
+function renderAllPlayers() {
+  const layer = document.getElementById("player-layer");
+
+  if (!layer) return;
+
+  layer.innerHTML = "";
+
+  for (const player of players.values()) {
+    renderPlayer(player);
+  }
+
+  document.getElementById("game-player-count").textContent =
+    players.size + "人";
+}
+
+async function sendPosition() {
+  if (!movementChannel || !currentUser) return;
+
+  const payload = {
+    user_id: currentUser.id,
+    display_name: currentName,
+    x: myPosition.x,
+    y: myPosition.y,
+    sent_at: Date.now()
+  };
+
+  const { error } = await movementChannel.send({
+    type: "broadcast",
+    event: "position",
+    payload
+  });
+
+  if (error) {
+    console.error("位置送信エラー:", error);
+  }
+}
+
+function receivePosition(payload) {
+  if (!payload || !payload.user_id) return;
+
+  if (payload.user_id === currentUser.id) return;
+
+  if (
+    typeof payload.x !== "number" ||
+    typeof payload.y !== "number" ||
+    typeof payload.display_name !== "string"
+  ) {
+    return;
+  }
+
+  const player = {
+    user_id: payload.user_id,
+    display_name: payload.display_name.slice(0, 12),
+    x: clamp(payload.x, 0, MAP_WIDTH),
+    y: clamp(payload.y, 0, MAP_HEIGHT)
+  };
+
+  players.set(player.user_id, player);
+  renderPlayer(player);
+
+  document.getElementById("game-player-count").textContent =
+    players.size + "人";
+}
+
+function movePlayer(dx, dy) {
+  if (!movementChannel) return;
+
+  myPosition.x = clamp(
+    myPosition.x + dx * MOVE_DISTANCE,
+    2,
+    98
+  );
+
+  myPosition.y = clamp(
+    myPosition.y + dy * MOVE_DISTANCE,
+    5,
+    94
+  );
+
+  const me = {
+    user_id: currentUser.id,
+    display_name: currentName,
+    x: myPosition.x,
+    y: myPosition.y
+  };
+
+  players.set(currentUser.id, me);
+  renderPlayer(me);
+
+  sendPosition();
+}
+
+function moveFromInput() {
+  let dx = 0;
+  let dy = 0;
+
+  if (pressedDirections.has("up")) dy -= 1;
+  if (pressedDirections.has("down")) dy += 1;
+  if (pressedDirections.has("left")) dx -= 1;
+  if (pressedDirections.has("right")) dx += 1;
+
+  if (dx === 0 && dy === 0) return;
+
+  // 斜め移動が速くならないようにする
+  if (dx !== 0 && dy !== 0) {
+    dx *= 0.7071;
+    dy *= 0.7071;
+  }
+
+  const now = Date.now();
+
+  if (now - lastMoveTime < MOVE_INTERVAL) return;
+
+  lastMoveTime = now;
+  movePlayer(dx, dy);
+}
+
+function keyToDirection(key) {
+  switch (key.toLowerCase()) {
+    case "w":
+    case "arrowup":
+      return "up";
+
+    case "s":
+    case "arrowdown":
+      return "down";
+
+    case "a":
+    case "arrowleft":
+      return "left";
+
+    case "d":
+    case "arrowright":
+      return "right";
+
+    default:
+      return null;
+  }
+}
+
+function handleKeyDown(event) {
+  const direction = keyToDirection(event.key);
+
+  if (!direction) return;
+
+  event.preventDefault();
+  pressedDirections.add(direction);
+}
+
+function handleKeyUp(event) {
+  const direction = keyToDirection(event.key);
+
+  if (!direction) return;
+
+  pressedDirections.delete(direction);
+}
+
+function stopInput() {
+  pressedDirections.clear();
+}
+
+function setupKeyboard() {
+  window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("keyup", handleKeyUp);
+  window.addEventListener("blur", stopInput);
+}
+
+function removeKeyboard() {
+  window.removeEventListener("keydown", handleKeyDown);
+  window.removeEventListener("keyup", handleKeyUp);
+  window.removeEventListener("blur", stopInput);
+}
+
+function setupMobileControls() {
+  const buttons = document.querySelectorAll(".direction-button");
+
+  buttons.forEach(button => {
+    const direction = button.dataset.direction;
+
+    button.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      pressedDirections.add(direction);
+    });
+
+    const release = event => {
+      event.preventDefault();
+      pressedDirections.delete(direction);
+    };
+
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", () => {
+      pressedDirections.delete(direction);
+    });
+  });
+}
 
 export async function startGame(roomId) {
   const token = await getAccessToken();
@@ -34,18 +341,132 @@ export async function startGame(roomId) {
   return data;
 }
 
-export function showGameScreen(room) {
-  document.getElementById("login-screen").classList.add("hidden");
-  document.getElementById("lobby-screen").classList.add("hidden");
-  document.getElementById("waiting-screen").classList.add("hidden");
-  document.getElementById("game-screen").classList.remove("hidden");
+export async function initializeMovement(room, user, displayName) {
+  await stopMovement();
+
+  currentRoom = room;
+  currentUser = user;
+  currentName = displayName;
+
+  players = new Map();
+  myPosition = getSpawnPosition(user.id);
+
+  const mapName = room.map_name === "airship"
+    ? "THE AIRSHIP"
+    : "POLUS";
+
+  document.getElementById("game-map-name").textContent =
+    mapName;
+
+  document.getElementById("game-player-name").textContent =
+    "プレイヤー：" + displayName;
 
   document.getElementById("game-status").textContent =
-    "ゲームが開始されました。";
+    "移動できます";
 
-  document.getElementById("game-map").textContent =
-    "マップ：" + (room.map_name ?? "未設定");
+  const me = {
+    user_id: user.id,
+    display_name: displayName,
+    x: myPosition.x,
+    y: myPosition.y
+  };
 
-  document.getElementById("game-role").textContent =
-    "役職：ゲームデータ取得待ち";
+  players.set(user.id, me);
+  renderAllPlayers();
+
+  movementChannel = supabase.channel(
+    "movement-" + room.id,
+    {
+      config: {
+        broadcast: {
+          self: false
+        }
+      }
+    }
+  );
+
+  movementChannel.on(
+    "broadcast",
+    { event: "position" },
+    ({ payload }) => {
+      receivePosition(payload);
+    }
+  );
+
+  movementChannel.on(
+    "broadcast",
+    { event: "player_left" },
+    ({ payload }) => {
+      if (payload?.user_id) {
+        players.delete(payload.user_id);
+
+        const token = document.getElementById(
+          "player-" + payload.user_id
+        );
+
+        if (token) token.remove();
+
+        document.getElementById("game-player-count").textContent =
+          players.size + "人";
+      }
+    }
+  );
+
+  await new Promise((resolve, reject) => {
+    movementChannel.subscribe(status => {
+      if (status === "SUBSCRIBED") {
+        resolve();
+      }
+
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        reject(new Error("位置同期チャンネルに接続できませんでした。"));
+      }
+    });
+  });
+
+  await sendPosition();
+
+  heartbeatTimer = setInterval(() => {
+    sendPosition();
+  }, 2000);
+
+  movementTimer = setInterval(moveFromInput, 30);
+
+  setupKeyboard();
+  setupMobileControls();
+
+  document.getElementById("movement-message").textContent =
+    "オンライン位置同期中";
+}
+
+export async function stopMovement() {
+  stopInput();
+  removeKeyboard();
+
+  if (movementTimer) {
+    clearInterval(movementTimer);
+    movementTimer = null;
+  }
+
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+
+  if (movementChannel) {
+    await movementChannel.send({
+      type: "broadcast",
+      event: "player_left",
+      payload: {
+        user_id: currentUser?.id
+      }
+    });
+
+    await supabase.removeChannel(movementChannel);
+    movementChannel = null;
+  }
+
+  players.clear();
+  currentRoom = null;
+  currentUser = null;
 }
