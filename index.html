@@ -1,1 +1,117 @@
 
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#171923">
+  <title>オンライン人狼</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>ONLINE WEREWOLF</h1>
+    <div id="connection-status">接続確認中...</div>
+  </header>
+
+  <main>
+    <section id="login-screen" class="panel">
+      <h2>プレイヤー登録</h2>
+      <p>ゲーム内で使用する名前を入力してください。</p>
+      <input id="display-name" maxlength="12" placeholder="プレイヤー名">
+      <button id="login-button">ログイン</button>
+      <p id="login-message" class="message"></p>
+    </section>
+
+    <section id="lobby-screen" class="panel hidden">
+      <div class="section-heading">
+        <h2>ロビー</h2>
+        <span id="my-name"></span>
+      </div>
+
+      <div class="menu-grid">
+        <button id="show-create-room">部屋を作る</button>
+        <button id="show-join-room">コードで参加</button>
+      </div>
+
+      <div id="create-room-area" class="sub-panel hidden">
+        <h3>部屋の作成</h3>
+
+        <label for="room-visibility">公開設定</label>
+        <select id="room-visibility">
+          <option value="open">公開部屋</option>
+          <option value="private">プライベート部屋</option>
+        </select>
+
+        <label for="map-select">マップ</label>
+        <select id="map-select">
+          <option value="polus">POLUS</option>
+          <option value="airship">THE AIRSHIP</option>
+        </select>
+
+        <label for="discussion-time">話し合い時間</label>
+        <select id="discussion-time">
+          <option value="30">30秒</option>
+          <option value="60">1分</option>
+          <option value="90">1分30秒</option>
+          <option value="120" selected>2分</option>
+          <option value="180">3分</option>
+          <option value="240">4分</option>
+        </select>
+
+        <button id="create-room-button">作成する</button>
+      </div>
+
+      <div id="join-room-area" class="sub-panel hidden">
+        <h3>コードで参加</h3>
+        <input id="room-code-input" maxlength="8" placeholder="部屋コード">
+        <button id="join-room-button">参加する</button>
+      </div>
+
+      <div class="section-heading">
+        <h3>公開中の部屋</h3>
+        <button id="refresh-rooms" class="small-button">更新</button>
+      </div>
+
+      <div id="room-list">
+        読み込み中...
+      </div>
+
+      <p id="lobby-message" class="message"></p>
+    </section>
+
+    <section id="waiting-screen" class="panel hidden">
+      <h2>待機部屋</h2>
+
+      <div class="room-info">
+        <p>部屋コード：<strong id="current-room-code">---</strong></p>
+        <p>マップ：<strong id="current-map">---</strong></p>
+        <p>話し合い時間：<strong id="current-discussion">---</strong></p>
+      </div>
+
+      <h3>参加プレイヤー</h3>
+      <div id="member-list"></div>
+
+      <div id="host-controls" class="hidden">
+        <button id="start-game-button">ゲーム開始</button>
+      </div>
+
+      <button id="leave-room-button" class="secondary-button">部屋を退出</button>
+      <p id="waiting-message" class="message"></p>
+    </section>
+
+    <section id="game-screen" class="panel hidden">
+      <h2>ゲーム画面</h2>
+      <p id="game-status">ゲームを準備しています...</p>
+      <p id="game-role">役職：未取得</p>
+      <p id="game-map">マップ：未設定</p>
+      <p class="muted">
+        ここにマップ・プレイヤー・タスク・会議などを追加していきます。
+      </p>
+    </section>
+  </main>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
