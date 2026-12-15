@@ -19,23 +19,21 @@
     <section id="login-screen" class="panel">
       <h2>プレイヤー登録</h2>
       <p>ゲーム内で使用する名前を入力してください。</p>
-
       <input
         id="display-name"
         maxlength="12"
-        autocomplete="off"
         placeholder="プレイヤー名"
+        autocomplete="nickname"
       >
-
       <button id="login-button">ログイン</button>
-      <p id="login-message" class="message"></p>
+      <p id="login-message" class="message" aria-live="polite"></p>
     </section>
 
     <!-- ロビー画面 -->
     <section id="lobby-screen" class="panel hidden">
       <div class="section-heading">
         <h2>ロビー</h2>
-        <span id="my-name"></span>
+        <span>ログイン中：<strong id="my-name"></strong></span>
       </div>
 
       <div class="menu-grid">
@@ -49,8 +47,8 @@
 
         <label for="room-visibility">公開設定</label>
         <select id="room-visibility">
-          <option value="open">公開部屋</option>
-          <option value="private">非公開部屋</option>
+          <option value="open">公開</option>
+          <option value="private">非公開</option>
         </select>
 
         <label for="map-select">マップ</label>
@@ -70,22 +68,20 @@
         </select>
 
         <button id="create-room-button">作成する</button>
-        <button id="back-from-create" class="secondary-button">戻る</button>
+        <button id="back-from-create" class="secondary-button">閉じる</button>
       </div>
 
       <!-- 部屋コード参加 -->
       <div id="join-room-area" class="sub-panel hidden">
         <h3>コードで参加</h3>
-
         <input
           id="room-code-input"
           maxlength="8"
-          autocomplete="off"
           placeholder="部屋コード"
+          autocomplete="off"
         >
-
         <button id="join-room-button">参加する</button>
-        <button id="back-from-join" class="secondary-button">戻る</button>
+        <button id="back-from-join" class="secondary-button">閉じる</button>
       </div>
 
       <!-- 公開部屋一覧 -->
@@ -94,15 +90,15 @@
         <button id="refresh-rooms" class="small-button">更新</button>
       </div>
 
-      <div id="room-list">ログインしてください。</div>
-      <p id="lobby-message" class="message"></p>
+      <div id="room-list">部屋を読み込み中...</div>
+      <p id="lobby-message" class="message" aria-live="polite"></p>
     </section>
 
-    <!-- 待機部屋 -->
+    <!-- 待機ロビー -->
     <section id="waiting-screen" class="panel hidden">
       <div class="section-heading">
         <h2>待機ロビー</h2>
-        <span id="lobby-player-count">0人</span>
+        <strong id="lobby-player-count">0 / 15人</strong>
       </div>
 
       <div class="room-info">
@@ -114,12 +110,14 @@
       <h3>参加プレイヤー</h3>
       <div id="member-list"></div>
 
-      <div id="join-notice" class="join-notice">
+      <div id="join-notice" class="join-notice" aria-live="polite">
         ロビーへようこそ！
       </div>
 
       <h3>ロビーマップ</h3>
-      <p class="muted">ゲーム開始前に自由に移動できます。</p>
+      <p class="muted">
+        ここでは試合開始前の移動テストができます。
+      </p>
 
       <div id="lobby-map" class="lobby-map">
         <div class="lobby-map-label">LOBBY</div>
@@ -128,20 +126,39 @@
         <div class="lobby-map-room lobby-room-b">WAITING AREA</div>
         <div class="lobby-map-room lobby-room-c">GATE</div>
 
-        <!-- 障害物 -->
-        <div class="lobby-obstacle lobby-wall-a"></div>
-        <div class="lobby-obstacle lobby-wall-b"></div>
-        <div class="lobby-obstacle lobby-wall-c"></div>
+        <div class="lobby-obstacle lobby-obstacle-a"></div>
+        <div class="lobby-obstacle lobby-obstacle-b"></div>
+        <div class="lobby-obstacle lobby-obstacle-c"></div>
 
         <div id="lobby-player-layer"></div>
       </div>
 
+      <!-- スマホ用移動ボタン -->
       <div class="lobby-controls">
-        <div class="lobby-dpad">
-          <button class="lobby-direction up" data-lobby-direction="up">▲</button>
-          <button class="lobby-direction left" data-lobby-direction="left">◀</button>
-          <button class="lobby-direction down" data-lobby-direction="down">▼</button>
-          <button class="lobby-direction right" data-lobby-direction="right">▶</button>
+        <button
+          class="lobby-direction"
+          data-lobby-direction="up"
+          aria-label="上"
+        >▲</button>
+
+        <div>
+          <button
+            class="lobby-direction"
+            data-lobby-direction="left"
+            aria-label="左"
+          >◀</button>
+
+          <button
+            class="lobby-direction"
+            data-lobby-direction="down"
+            aria-label="下"
+          >▼</button>
+
+          <button
+            class="lobby-direction"
+            data-lobby-direction="right"
+            aria-label="右"
+          >▶</button>
         </div>
 
         <p class="muted">
@@ -150,72 +167,24 @@
         </p>
       </div>
 
-      <div id="host-controls" class="host-controls hidden">
-        <button id="start-game-button">ゲーム開始</button>
+      <!-- 部屋主用 -->
+      <div id="host-controls" class="hidden">
+        <p class="host-label">あなたは部屋主です。</p>
         <button id="delete-room-button" class="danger-button">
           部屋を削除
         </button>
       </div>
 
-      <button id="resume-game-button" class="hidden">
-        ゲームに戻る
-      </button>
+      <p class="muted">
+        現在は移動テスト段階です。
+        試合開始・役職配布・キル・タスク・会議はまだ実装していません。
+      </p>
 
-      <button id="leave-room-button" class="secondary-button">
+      <button id="leave-room-button" class="secondary-button full-button">
         部屋を退出
       </button>
 
-      <p id="waiting-message" class="message"></p>
-    </section>
-
-    <!-- ゲーム画面 -->
-    <section id="game-screen" class="panel hidden">
-      <div class="game-heading">
-        <div>
-          <h2 id="game-map-name">ゲーム</h2>
-          <p id="game-status">ゲーム中</p>
-        </div>
-
-        <button id="back-to-waiting" class="secondary-button">
-          待機部屋に戻る
-        </button>
-      </div>
-
-      <div class="game-info">
-        <span id="game-player-name">プレイヤー</span>
-        <span id="game-player-count">0人</span>
-      </div>
-
-      <div id="game-map" class="game-map">
-        <div class="map-label">TEST MAP</div>
-
-        <div class="map-room room-a">AREA A</div>
-        <div class="map-room room-b">AREA B</div>
-        <div class="map-room room-c">AREA C</div>
-
-        <!-- 障害物 -->
-        <div class="game-obstacle game-wall-a"></div>
-        <div class="game-obstacle game-wall-b"></div>
-        <div class="game-obstacle game-wall-c"></div>
-
-        <div id="player-layer"></div>
-      </div>
-
-      <div class="game-controls">
-        <div class="dpad">
-          <button class="direction-button up" data-direction="up">▲</button>
-          <button class="direction-button left" data-direction="left">◀</button>
-          <button class="direction-button down" data-direction="down">▼</button>
-          <button class="direction-button right" data-direction="right">▶</button>
-        </div>
-
-        <div class="control-help">
-          PC：W A S D / 矢印キー<br>
-          スマホ：方向ボタンを押し続ける
-        </div>
-      </div>
-
-      <p id="movement-message" class="message"></p>
+      <p id="waiting-message" class="message" aria-live="polite"></p>
     </section>
   </main>
 
