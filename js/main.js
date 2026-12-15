@@ -17,53 +17,59 @@ import {
   stopLobbyMap
 } from "./lobby.js";
 
-import {
-  startGame,
-  initializeMovement,
-  stopMovement
-} from "./game.js";
-
 let currentUser = null;
 let displayName = "";
 let isHost = false;
-let gameStarted = false;
 let roomRefreshTimer = null;
+let inRoom = false;
+let isEnteringRoom = false;
 
 const $ = id => document.getElementById(id);
 
-function showScreen(screenId) {
-  [
+function showScreen(id) {
+  const screens = [
     "login-screen",
     "lobby-screen",
-    "waiting-screen",
-    "game-screen"
-  ].forEach(id => {
-    const element = $(id);
-    if (element) {
-      element.classList.toggle("hidden", id !== screenId);
-    }
-  });
+    "waiting-screen"
+  ];
+
+  for (const screen of screens) {
+    $(screen)?.classList.toggle(
+      "hidden",
+      screen !== id
+    );
+  }
 }
 
-function setMessage(id, message) {
+function message(id, text) {
   const element = $(id);
-  if (element) element.textContent = message;
+
+  if (element) {
+    element.textContent = text;
+  }
 }
 
-function setConnectionStatus(message, color = "#fbbf24") {
+function status(text, color = "#fbbf24") {
   const element = $("connection-status");
+
   if (!element) return;
 
-  element.textContent = message;
+  element.textContent = text;
   element.style.color = color;
 }
 
-function notifyJoin(message) {
-  setMessage("join-notice", message);
+function safeName() {
+  return displayName.trim().slice(0, 12);
 }
 
-function getDisplayName() {
-  return displayName.trim();
+function notice(text) {
+  message("join-notice", text);
+}
+
+function mapLabel(value) {
+  return value === "airship"
+    ? "THE AIRSHIP"
+    : "POLUS";
 }
 
 /* ログイン */
@@ -72,58 +78,90 @@ async function login() {
   const name = $("display-name").value.trim();
 
   if (!name) {
-    setMessage("login-message", "名前を入力してください。");
+    message(
+      "login-message",
+      "プレイヤー名を入力してください。"
+    );
     return;
   }
 
   if (name.length > 12) {
-    setMessage("login-message", "名前は12文字以内にしてください。");
+    message(
+      "login-message",
+      "名前は12文字以内にしてください。"
+    );
     return;
   }
 
-  const button = $("login-button");
-  button.disabled = true;
-  setMessage("login-message", "ログイン中...");
+  $("login-button").disabled = true;
+
+  message(
+    "login-message",
+    "ログインしています..."
+  );
 
   try {
     currentUser = await loginAnonymously();
+
+    if (!currentUser?.id) {
+      throw new Error("ユーザー情報を取得できませんでした。");
+    }
+
     displayName = name;
 
     setCurrentUser(currentUser);
 
-    $("my-name").textContent = "ログイン中：" + displayName;
+    $("my-name").textContent = displayName;
 
     showScreen("lobby-screen");
-    setConnectionStatus("オンライン", "#34d399");
+
+    status("オンライン", "#34d399");
 
     await refreshRooms();
 
-    if (roomRefreshTimer) clearInterval(roomRefreshTimer);
-    roomRefreshTimer = setInterval(refreshRooms, 10000);
+    if (roomRefreshTimer) {
+      clearInterval(roomRefreshTimer);
+    }
+
+    roomRefreshTimer = setInterval(() => {
+      if (!inRoom) {
+        refreshRooms().catch(error => {
+          console.error("部屋一覧更新エラー:", error);
+        });
+      }
+    }, 10000);
+
   } catch (error) {
-    console.error("ログインエラー:", error);
-    setMessage("login-message", "ログイン失敗: " + error.message);
-    setConnectionStatus("接続エラー", "#f87171");
+    console.error(error);
+
+    message(
+      "login-message",
+      "ログイン失敗: " + error.message
+    );
+
+    status("接続エラー", "#f87171");
+
   } finally {
-    button.disabled = false;
+    $("login-button").disabled = false;
   }
 }
 
 /* 公開部屋一覧 */
 
 async function refreshRooms() {
-  if (!currentUser) return;
-
   const list = $("room-list");
-  list.textContent = "読み込み中...";
+
+  list.textContent = "部屋を読み込み中...";
 
   try {
     const rooms = await getOpenRooms();
 
-    list.innerHTML = "";
+    list.replaceChildren();
 
     if (!rooms.length) {
-      list.textContent = "現在、公開中の部屋はありません。";
+      list.textContent =
+        "現在、公開中の部屋はありません。";
+
       return;
     }
 
@@ -138,295 +176,333 @@ async function refreshRooms() {
 
       const map = document.createElement("p");
       map.textContent =
-        "マップ：" +
-        (room.map_name === "airship" ? "THE AIRSHIP" : "POLUS");
+        "マップ：" + mapLabel(room.map_name);
 
       const count = document.createElement("p");
-      const memberCount = room.room_members?.length ?? 0;
-      count.textContent = "参加人数：" + memberCount + "/15";
+      count.textContent =
+        `参加人数：${room.active_count}/15`;
 
       info.append(title, map, count);
 
       const button = document.createElement("button");
       button.textContent = "参加";
-      button.disabled = memberCount >= 15;
 
       button.addEventListener("click", async () => {
         button.disabled = true;
 
         try {
-          await joinOpenRoom(room.id, getDisplayName());
+          await joinOpenRoom(
+            room.id,
+            safeName()
+          );
+
           await enterWaitingRoom();
+
         } catch (error) {
           console.error(error);
-          setMessage("lobby-message", "参加できませんでした: " + error.message);
+
+          message(
+            "lobby-message",
+            "参加できませんでした: " + error.message
+          );
+
         } finally {
           button.disabled = false;
         }
       });
 
       card.append(info, button);
-      list.appendChild(card);
+      list.append(card);
     }
+
   } catch (error) {
-    console.error("部屋一覧取得エラー:", error);
+    console.error(error);
+
     list.textContent =
-      "部屋一覧を取得できませんでした: " + error.message;
+      "部屋一覧を取得できませんでした: " +
+      error.message;
   }
 }
 
 /* 部屋作成 */
 
 async function createNewRoom() {
-  const button = $("create-room-button");
-  button.disabled = true;
-  setMessage("lobby-message", "部屋を作成しています...");
+  $("create-room-button").disabled = true;
 
   try {
     const room = await createRoom({
       visibility: $("room-visibility").value,
       map: $("map-select").value,
-      discussionSeconds: Number($("discussion-time").value),
-      displayName: getDisplayName()
+      discussionSeconds: Number(
+        $("discussion-time").value
+      ),
+      displayName: safeName()
     });
 
     await enterWaitingRoom(room);
+
   } catch (error) {
-    console.error("部屋作成エラー:", error);
-    setMessage("lobby-message", "部屋作成失敗: " + error.message);
+    console.error(error);
+
+    message(
+      "lobby-message",
+      "部屋作成失敗: " + error.message
+    );
+
   } finally {
-    button.disabled = false;
+    $("create-room-button").disabled = false;
   }
 }
 
 /* 部屋コード参加 */
 
 async function joinPrivateRoom() {
-  const code = $("room-code-input").value.trim();
+  const code = $("room-code-input").value
+    .trim()
+    .toUpperCase();
 
   if (!code) {
-    setMessage("lobby-message", "部屋コードを入力してください。");
+    message(
+      "lobby-message",
+      "部屋コードを入力してください。"
+    );
     return;
   }
 
-  const button = $("join-room-button");
-  button.disabled = true;
+  $("join-room-button").disabled = true;
 
   try {
-    await joinRoomByCode(code, getDisplayName());
+    await joinRoomByCode(code, safeName());
+
     await enterWaitingRoom();
+
   } catch (error) {
-    console.error("部屋参加エラー:", error);
-    setMessage("lobby-message", "参加失敗: " + error.message);
+    console.error(error);
+
+    message(
+      "lobby-message",
+      "参加失敗: " + error.message
+    );
+
   } finally {
-    button.disabled = false;
+    $("join-room-button").disabled = false;
   }
 }
 
-/* 待機部屋 */
+/* 待機ロビーへ移動 */
 
 async function enterWaitingRoom(room = getCurrentRoom()) {
+  if (isEnteringRoom) return;
+
   if (!room) {
     throw new Error("部屋情報を取得できませんでした。");
   }
 
-  gameStarted = false;
-  showScreen("waiting-screen");
-
-  $("current-room-code").textContent = room.room_code;
-  $("current-map").textContent =
-    room.map_name === "airship" ? "THE AIRSHIP" : "POLUS";
-  $("current-discussion").textContent =
-    room.discussion_seconds + "秒";
-
-  isHost = room.host_user_id === currentUser.id;
-
-  $("host-controls").classList.toggle("hidden", !isHost);
-  $("resume-game-button").classList.add("hidden");
-
-  $("start-game-button").disabled = false;
-  $("start-game-button").textContent = "ゲーム開始";
-
-  notifyJoin("ロビーへようこそ！");
-  setMessage("waiting-message", "");
-
-  await refreshMembers();
+  isEnteringRoom = true;
 
   try {
-    await startLobbyMap(room, currentUser, getDisplayName());
-  } catch (error) {
-    console.error("ロビーマップ接続エラー:", error);
-    setMessage("waiting-message", "マップ接続エラー: " + error.message);
-  }
+    inRoom = true;
 
-  await startRoomUpdates(async payload => {
-    try {
-      if (payload?.table === "room_members") {
-        if (
-          payload.eventType === "INSERT" &&
-          payload.new?.user_id !== currentUser.id
-        ) {
-          notifyJoin(
-            (payload.new?.display_name || "プレイヤー") +
-            " さんがロビーに参加しました！"
-          );
+    showScreen("waiting-screen");
+
+    $("current-room-code").textContent =
+      room.room_code;
+
+    $("current-map").textContent =
+      mapLabel(room.map_name);
+
+    $("current-discussion").textContent =
+      room.discussion_seconds + "秒";
+
+    isHost = room.host_user_id === currentUser.id;
+
+    $("host-controls").classList.toggle(
+      "hidden",
+      !isHost
+    );
+
+    notice("ロビーへようこそ！");
+
+    message(
+      "waiting-message",
+      "移動テストができます。"
+    );
+
+    await refreshMembers();
+
+    // 位置同期を開始
+    await startLobbyMap(
+      room,
+      currentUser,
+      safeName()
+    );
+
+    // 入退室の同期を開始
+    startRoomUpdates(async payload => {
+      try {
+        if (payload.table === "room_members") {
+          if (
+            payload.eventType === "INSERT" &&
+            payload.new?.user_id !== currentUser.id
+          ) {
+            notice(
+              `${payload.new?.display_name || "プレイヤー"} さんが参加しました！`
+            );
+          }
+
+          if (
+            payload.eventType === "UPDATE" &&
+            payload.new?.left_at &&
+            !payload.old?.left_at
+          ) {
+            notice(
+              `${payload.new?.display_name || "プレイヤー"} さんが退出しました。`
+            );
+          }
+
+          await refreshMembers();
         }
 
-        if (
-          payload.eventType === "UPDATE" &&
-          payload.new?.left_at &&
-          !payload.old?.left_at
-        ) {
-          notifyJoin(
-            (payload.new?.display_name || "プレイヤー") +
-            " さんがロビーから退出しました。"
-          );
-        }
+        await checkRoomStillExists();
 
-        await refreshMembers();
+      } catch (error) {
+        console.error(
+          "ロビー更新エラー:",
+          error
+        );
       }
+    });
 
-      await checkRoomStatus();
-    } catch (error) {
-      console.error("ロビー更新エラー:", error);
-    }
-  });
+  } catch (error) {
+    console.error(error);
+
+    message(
+      "waiting-message",
+      "ロビーの準備に失敗しました: " + error.message
+    );
+
+  } finally {
+    isEnteringRoom = false;
+  }
 }
+
+/* 参加者一覧 */
 
 async function refreshMembers() {
   const members = await getRoomMembers();
 
   const list = $("member-list");
-  list.innerHTML = "";
 
-  $("lobby-player-count").textContent = members.length + "人";
+  list.replaceChildren();
 
-  if (!members.length) {
-    list.textContent = "参加者はいません。";
-    return;
-  }
+  $("lobby-player-count").textContent =
+    `${members.length} / 15人`;
 
-  const room = getCurrentRoom();
+  const hostId = getCurrentRoom()?.host_user_id;
 
-  members.forEach(member => {
+  for (const member of members) {
     const card = document.createElement("div");
     card.className = "member-card";
 
     const name = document.createElement("strong");
+
     name.textContent =
       member.display_name +
-      (member.user_id === currentUser.id ? "（あなた）" : "");
+      (
+        member.user_id === currentUser.id
+          ? "（あなた）"
+          : ""
+      );
 
-    const role = document.createElement("span");
-    role.className = "member-role";
-    role.textContent =
-      member.user_id === room?.host_user_id ? "部屋主" : "参加者";
+    const sub = document.createElement("p");
 
-    card.append(name, role);
-    list.appendChild(card);
-  });
-}
+    if (member.user_id === hostId) {
+      sub.textContent = "部屋主";
+      sub.className = "member-host";
+    } else {
+      sub.textContent = "参加者";
+    }
 
-/* ゲーム画面 */
-
-async function openGameScreen() {
-  const room = getCurrentRoom();
-
-  if (!room || gameStarted) return;
-
-  gameStarted = true;
-
-  await stopLobbyMap();
-  showScreen("game-screen");
-
-  try {
-    await initializeMovement(room, currentUser, getDisplayName());
-  } catch (error) {
-    console.error("ゲーム画面初期化エラー:", error);
-
-    gameStarted = false;
-    showScreen("waiting-screen");
-
-    setMessage(
-      "waiting-message",
-      "ゲーム画面の準備に失敗しました: " + error.message
-    );
+    card.append(name, sub);
+    list.append(card);
   }
 }
 
-async function checkRoomStatus() {
-  const room = getCurrentRoom();
-  if (!room) return;
+/* 部屋が削除されたか確認 */
 
-  const { data, error } = await supabase
+async function checkRoomStillExists() {
+  const room = getCurrentRoom();
+
+  if (!room || !inRoom) return;
+
+  const {
+    data,
+    error
+  } = await supabase
     .from("rooms")
-    .select("status")
+    .select("id,status")
     .eq("id", room.id)
     .maybeSingle();
 
   if (error) {
-    console.error("部屋状態取得エラー:", error);
+    console.warn(
+      "部屋確認失敗:",
+      error.message
+    );
     return;
   }
 
   if (!data) {
     await stopLobbyMap();
-    await stopRoomUpdates();
 
-    setMessage("lobby-message", "部屋が削除されました。");
+    stopRoomUpdates();
+
+    inRoom = false;
+    isHost = false;
+
     showScreen("lobby-screen");
-    return;
-  }
 
-  if (data.status === "playing") {
-    $("host-controls").classList.add("hidden");
-    $("resume-game-button").classList.remove("hidden");
+    message(
+      "lobby-message",
+      "部屋が削除されました。"
+    );
 
-    if (!gameStarted) {
-      await openGameScreen();
-    }
-  }
-}
-
-async function backToWaitingRoom() {
-  await stopMovement();
-
-  gameStarted = false;
-  showScreen("waiting-screen");
-
-  $("resume-game-button").classList.remove("hidden");
-
-  setMessage(
-    "waiting-message",
-    "ゲームは進行中です。「ゲームに戻る」から再開できます。"
-  );
-}
-
-async function resumeGame() {
-  if (!gameStarted) {
-    await openGameScreen();
+    await refreshRooms();
   }
 }
 
 /* 部屋退出 */
 
 async function leaveCurrentRoom() {
+  $("leave-room-button").disabled = true;
+
   try {
-    await stopMovement();
-    await stopLobbyMap();
-    await stopRoomUpdates();
-
-    gameStarted = false;
-
     await leaveRoom();
 
+    inRoom = false;
+    isHost = false;
+
+    stopRoomUpdates();
+
     showScreen("lobby-screen");
-    setMessage("lobby-message", "部屋を退出しました。");
+
+    message(
+      "lobby-message",
+      "部屋を退出しました。"
+    );
 
     await refreshRooms();
+
   } catch (error) {
-    console.error("退出エラー:", error);
-    setMessage("waiting-message", "退出できませんでした: " + error.message);
+    console.error(error);
+
+    message(
+      "waiting-message",
+      "退出失敗: " + error.message
+    );
+
+  } finally {
+    $("leave-room-button").disabled = false;
   }
 }
 
@@ -434,119 +510,144 @@ async function leaveCurrentRoom() {
 
 async function deleteCurrentRoomFromLobby() {
   if (!isHost) {
-    setMessage("waiting-message", "部屋主だけが削除できます。");
+    message(
+      "waiting-message",
+      "部屋主だけが削除できます。"
+    );
     return;
   }
 
-  const confirmed = window.confirm(
-    "この部屋を削除しますか？\n参加者全員が部屋から退出します。"
+  const confirmed = confirm(
+    "この部屋を削除しますか？\n参加者全員が退出します。"
   );
 
   if (!confirmed) return;
 
+  $("delete-room-button").disabled = true;
+
   try {
-    await stopMovement();
     await stopLobbyMap();
-    await stopRoomUpdates();
+
+    stopRoomUpdates();
 
     await deleteCurrentRoom();
 
-    gameStarted = false;
+    inRoom = false;
     isHost = false;
 
     showScreen("lobby-screen");
-    setMessage("lobby-message", "部屋を削除しました。");
+
+    message(
+      "lobby-message",
+      "部屋を削除しました。"
+    );
 
     await refreshRooms();
+
   } catch (error) {
-    console.error("部屋削除エラー:", error);
-    setMessage("waiting-message", "削除失敗: " + error.message);
-  }
-}
+    console.error(error);
 
-/* ゲーム開始 */
+    message(
+      "waiting-message",
+      "削除失敗: " + error.message
+    );
 
-async function beginGame() {
-  const room = getCurrentRoom();
-
-  if (!room || !isHost) {
-    setMessage("waiting-message", "部屋主のみ開始できます。");
-    return;
-  }
-
-  const button = $("start-game-button");
-  button.disabled = true;
-  button.textContent = "開始処理中...";
-
-  try {
-    await startGame(room.id);
-    await checkRoomStatus();
-  } catch (error) {
-    console.error("ゲーム開始エラー:", error);
-    setMessage("waiting-message", error.message);
   } finally {
-    button.disabled = false;
-    button.textContent = "ゲーム開始";
+    $("delete-room-button").disabled = false;
   }
 }
 
 /* ボタン設定 */
 
-function setupButtons() {
-  $("login-button").addEventListener("click", login);
+function setup() {
+  $("login-button").addEventListener(
+    "click",
+    login
+  );
 
-  $("display-name").addEventListener("keydown", event => {
-    if (event.key === "Enter") login();
-  });
+  $("display-name").addEventListener(
+    "keydown",
+    event => {
+      if (event.key === "Enter") {
+        login();
+      }
+    }
+  );
 
-  $("show-create-room").addEventListener("click", () => {
-    $("create-room-area").classList.remove("hidden");
-    $("join-room-area").classList.add("hidden");
-    setMessage("lobby-message", "");
-  });
+  $("show-create-room").addEventListener(
+    "click",
+    () => {
+      $("create-room-area").classList.remove("hidden");
+      $("join-room-area").classList.add("hidden");
+    }
+  );
 
-  $("show-join-room").addEventListener("click", () => {
-    $("join-room-area").classList.remove("hidden");
-    $("create-room-area").classList.add("hidden");
-    setMessage("lobby-message", "");
-  });
+  $("show-join-room").addEventListener(
+    "click",
+    () => {
+      $("join-room-area").classList.remove("hidden");
+      $("create-room-area").classList.add("hidden");
+    }
+  );
 
-  $("back-from-create").addEventListener("click", () => {
-    $("create-room-area").classList.add("hidden");
-  });
+  $("back-from-create").addEventListener(
+    "click",
+    () => {
+      $("create-room-area").classList.add("hidden");
+    }
+  );
 
-  $("back-from-join").addEventListener("click", () => {
-    $("join-room-area").classList.add("hidden");
-  });
+  $("back-from-join").addEventListener(
+    "click",
+    () => {
+      $("join-room-area").classList.add("hidden");
+    }
+  );
 
-  $("create-room-button").addEventListener("click", createNewRoom);
-  $("join-room-button").addEventListener("click", joinPrivateRoom);
-  $("refresh-rooms").addEventListener("click", refreshRooms);
+  $("create-room-button").addEventListener(
+    "click",
+    createNewRoom
+  );
 
-  $("leave-room-button").addEventListener("click", leaveCurrentRoom);
+  $("join-room-button").addEventListener(
+    "click",
+    joinPrivateRoom
+  );
+
+  $("refresh-rooms").addEventListener(
+    "click",
+    refreshRooms
+  );
+
+  $("leave-room-button").addEventListener(
+    "click",
+    leaveCurrentRoom
+  );
+
   $("delete-room-button").addEventListener(
     "click",
     deleteCurrentRoomFromLobby
   );
-
-  $("start-game-button").addEventListener("click", beginGame);
-  $("back-to-waiting").addEventListener("click", backToWaitingRoom);
-  $("resume-game-button").addEventListener("click", resumeGame);
 }
 
 /* 起動 */
 
 async function initialize() {
-  setupButtons();
+  setup();
 
   try {
-    const { error } = await supabase.auth.getSession();
+    const {
+      error
+    } = await supabase.auth.getSession();
+
     if (error) throw error;
 
-    setConnectionStatus("Supabase接続済み", "#34d399");
+    status("Supabase接続準備完了", "#34d399");
+
   } catch (error) {
-    console.error("Supabase接続確認エラー:", error);
-    setConnectionStatus("接続エラー", "#f87171");
+    console.error(error);
+
+    status("接続エラー", "#f87171");
   }
 }
 
