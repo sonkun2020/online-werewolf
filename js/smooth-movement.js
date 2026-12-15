@@ -1,7 +1,9 @@
 
+import { GAME_CONFIG } from "./game-config.js";
+
 export class SmoothMovement {
   constructor(options) {
-    this.options = options;
+    this.o = options;
     this.layer = document.getElementById(options.layerId);
 
     this.position = {
@@ -13,22 +15,21 @@ export class SmoothMovement {
     this.players = new Map();
     this.keys = new Set();
 
-    this.speed = options.speed ?? 24;
-    this.radius = options.radius ?? 1.7;
+    this.active = false;
+    this.speed = options.speed ?? GAME_CONFIG.PLAYER_SPEED;
+    this.radius = options.radius ?? GAME_CONFIG.PLAYER_RADIUS;
     this.obstacles = options.obstacles ?? [];
 
-    this.active = false;
-    this.animationId = null;
+    this.raf = 0;
     this.lastFrame = 0;
     this.lastSend = 0;
-    this.lastHeartbeat = 0;
     this.sendPending = false;
+    this.lastHeartbeat = 0;
+    this.handlers = [];
 
-    this.buttonHandlers = [];
-
-    this.handleKeyDown = this.handleKeyDown.bind(this);
-    this.handleKeyUp = this.handleKeyUp.bind(this);
-    this.handleBlur = this.handleBlur.bind(this);
+    this.onDown = this.onDown.bind(this);
+    this.onUp = this.onUp.bind(this);
+    this.onBlur = this.onBlur.bind(this);
     this.frame = this.frame.bind(this);
   }
 
@@ -36,41 +37,34 @@ export class SmoothMovement {
     return Math.max(min, Math.min(max, value));
   }
 
-  circleHitsRect(x, y, radius, rect) {
-    const closestX = this.clamp(
+  hit(x, y, radius, obstacle) {
+    const cx = this.clamp(
       x,
-      rect.x,
-      rect.x + rect.width
+      obstacle.x,
+      obstacle.x + obstacle.width
     );
 
-    const closestY = this.clamp(
+    const cy = this.clamp(
       y,
-      rect.y,
-      rect.y + rect.height
+      obstacle.y,
+      obstacle.y + obstacle.height
     );
 
-    const dx = x - closestX;
-    const dy = y - closestY;
-
-    return dx * dx + dy * dy < radius * radius;
+    return (x - cx) ** 2 + (y - cy) ** 2 < radius ** 2;
   }
 
-  canMoveTo(x, y) {
+  canMove(x, y) {
     if (x < 2 || x > 98 || y < 5 || y > 95) {
       return false;
     }
 
-    for (const obstacle of this.obstacles) {
-      if (this.circleHitsRect(x, y, this.radius, obstacle)) {
-        return false;
-      }
-    }
-
-    return true;
+    return !this.obstacles.some(obstacle =>
+      this.hit(x, y, this.radius, obstacle)
+    );
   }
 
-  getDirection(key) {
-    const directions = {
+  direction(key) {
+    return {
       w: "up",
       arrowup: "up",
       s: "down",
@@ -79,26 +73,20 @@ export class SmoothMovement {
       arrowleft: "left",
       d: "right",
       arrowright: "right"
-    };
-
-    return directions[key.toLowerCase()] ?? null;
+    }[key.toLowerCase()];
   }
 
-  handleKeyDown(event) {
-    const direction = this.getDirection(event.key);
+  onDown(event) {
+    const direction = this.direction(event.key);
     if (!direction) return;
 
-    const scope = document.getElementById(
-      this.options.scopeId
-    );
+    const scope = document.getElementById(this.o.scopeId);
 
-    if (!scope || scope.classList.contains("hidden")) {
-      return;
-    }
+    if (!scope || scope.classList.contains("hidden")) return;
 
     if (
       event.target instanceof HTMLElement &&
-      event.target.closest("input, textarea, select, button")
+      event.target.closest("input,textarea,select,button")
     ) {
       return;
     }
@@ -107,30 +95,20 @@ export class SmoothMovement {
     this.keys.add(direction);
   }
 
-  handleKeyUp(event) {
-    const direction = this.getDirection(event.key);
-
-    if (direction) {
-      this.keys.delete(direction);
-    }
+  onUp(event) {
+    const direction = this.direction(event.key);
+    if (direction) this.keys.delete(direction);
   }
 
-  handleBlur() {
+  onBlur() {
     this.keys.clear();
   }
 
   setupButtons() {
-    const buttons = document.querySelectorAll(
-      this.options.buttonSelector
-    );
+    document.querySelectorAll(this.o.buttonSelector).forEach(button => {
+      const direction = button.dataset[this.o.directionAttribute];
 
-    buttons.forEach(button => {
-      const direction =
-        button.dataset[this.options.directionAttribute];
-
-      if (!direction || button.dataset.movementBound) {
-        return;
-      }
+      if (!direction || button.dataset.movementBound) return;
 
       button.dataset.movementBound = "1";
 
@@ -149,16 +127,14 @@ export class SmoothMovement {
         this.keys.delete(direction);
       };
 
-      const lost = () => {
-        this.keys.delete(direction);
-      };
+      const lost = () => this.keys.delete(direction);
 
       button.addEventListener("pointerdown", down);
       button.addEventListener("pointerup", up);
       button.addEventListener("pointercancel", up);
       button.addEventListener("lostpointercapture", lost);
 
-      this.buttonHandlers.push({
+      this.handlers.push({
         button,
         down,
         up,
@@ -167,40 +143,37 @@ export class SmoothMovement {
     });
   }
 
-  createToken(player) {
+  token(player) {
     if (!this.layer) return null;
 
-    const tokenId =
-      this.options.tokenPrefix + player.user_id;
+    let element = document.getElementById(
+      this.o.tokenPrefix + player.user_id
+    );
 
-    let token = document.getElementById(tokenId);
-
-    if (!token) {
-      token = document.createElement("div");
-      token.id = tokenId;
-      token.className = this.options.tokenClass;
+    if (!element) {
+      element = document.createElement("div");
+      element.id = this.o.tokenPrefix + player.user_id;
+      element.className = this.o.tokenClass;
 
       const body = document.createElement("div");
-      body.className = this.options.bodyClass;
+      body.className = this.o.bodyClass;
 
       const name = document.createElement("div");
-      name.className = this.options.nameClass;
+      name.className = this.o.nameClass;
 
-      token.append(body, name);
-      this.layer.appendChild(token);
+      element.append(body, name);
+      this.layer.append(element);
     }
 
-    token.classList.toggle(
+    element.classList.toggle(
       "is-me",
-      player.user_id === this.options.user.id
+      player.user_id === this.o.user.id
     );
 
-    token.style.left = player.x + "%";
-    token.style.top = player.y + "%";
+    element.style.left = player.x + "%";
+    element.style.top = player.y + "%";
 
-    const body = token.querySelector(
-      "." + this.options.bodyClass
-    );
+    const body = element.querySelector("." + this.o.bodyClass);
 
     body.style.setProperty(
       "--player-color",
@@ -217,17 +190,16 @@ export class SmoothMovement {
       player.facing !== "left"
     );
 
-    token.querySelector(
-      "." + this.options.nameClass
-    ).textContent = player.display_name;
+    element.querySelector("." + this.o.nameClass).textContent =
+      player.display_name;
 
-    return token;
+    return element;
   }
 
   renderLocal() {
     const player = {
-      user_id: this.options.user.id,
-      display_name: this.options.displayName,
+      user_id: this.o.user.id,
+      display_name: this.o.displayName,
       x: this.position.x,
       y: this.position.y,
       facing: this.facing,
@@ -235,17 +207,13 @@ export class SmoothMovement {
     };
 
     this.players.set(player.user_id, player);
-    this.createToken(player);
+    this.token(player);
   }
 
   updateRemote(payload) {
-    if (!payload?.user_id) return;
-
-    if (payload.user_id === this.options.user.id) {
-      return;
-    }
-
     if (
+      !payload?.user_id ||
+      payload.user_id === this.o.user.id ||
       typeof payload.x !== "number" ||
       typeof payload.y !== "number"
     ) {
@@ -254,7 +222,7 @@ export class SmoothMovement {
 
     const old = this.players.get(payload.user_id);
 
-    const player = {
+    const next = {
       user_id: payload.user_id,
       display_name: String(
         payload.display_name || "プレイヤー"
@@ -266,45 +234,38 @@ export class SmoothMovement {
       targetX: this.clamp(payload.x, 2, 98),
       targetY: this.clamp(payload.y, 5, 95),
 
-      facing: payload.facing === "left"
-        ? "left"
-        : "right",
-
+      facing: payload.facing === "left" ? "left" : "right",
       color: payload.color || "#3498db"
     };
 
-    this.players.set(player.user_id, player);
+    this.players.set(payload.user_id, next);
 
-    if (!old) {
-      this.createToken(player);
-    }
+    if (!old) this.token(next);
   }
 
   removeRemote(userId) {
     this.players.delete(userId);
 
-    const token = document.getElementById(
-      this.options.tokenPrefix + userId
-    );
-
-    if (token) token.remove();
+    document
+      .getElementById(this.o.tokenPrefix + userId)
+      ?.remove();
   }
 
-  getInput() {
-    let dx = 0;
-    let dy = 0;
+  input() {
+    let x =
+      (this.keys.has("right") ? 1 : 0) -
+      (this.keys.has("left") ? 1 : 0);
 
-    if (this.keys.has("left")) dx -= 1;
-    if (this.keys.has("right")) dx += 1;
-    if (this.keys.has("up")) dy -= 1;
-    if (this.keys.has("down")) dy += 1;
+    let y =
+      (this.keys.has("down") ? 1 : 0) -
+      (this.keys.has("up") ? 1 : 0);
 
-    if (dx !== 0 && dy !== 0) {
-      dx *= Math.SQRT1_2;
-      dy *= Math.SQRT1_2;
+    if (x && y) {
+      x *= Math.SQRT1_2;
+      y *= Math.SQRT1_2;
     }
 
-    return { dx, dy };
+    return { x, y };
   }
 
   move(dx, dy) {
@@ -320,20 +281,33 @@ export class SmoothMovement {
       95
     );
 
-    // 横方向と縦方向を別々に判定して壁沿いに移動できるようにする
-    if (this.canMoveTo(nextX, this.position.y)) {
+    if (this.canMove(nextX, this.position.y)) {
       this.position.x = nextX;
     }
 
-    if (this.canMoveTo(this.position.x, nextY)) {
+    if (this.canMove(this.position.x, nextY)) {
       this.position.y = nextY;
     }
 
-    if (dx < -0.0001) {
-      this.facing = "left";
-    } else if (dx > 0.0001) {
-      this.facing = "right";
-    }
+    if (dx < -0.0001) this.facing = "left";
+    if (dx > 0.0001) this.facing = "right";
+
+    this.renderLocal();
+  }
+
+  getPosition() {
+    return {
+      x: this.position.x,
+      y: this.position.y
+    };
+  }
+
+  teleport(x, y) {
+    const nextX = this.clamp(x, 2, 98);
+    const nextY = this.clamp(y, 5, 95);
+
+    this.position.x = nextX;
+    this.position.y = nextY;
 
     this.renderLocal();
   }
@@ -344,78 +318,77 @@ export class SmoothMovement {
     this.sendPending = true;
 
     try {
-      await this.options.onSend({
-        user_id: this.options.user.id,
-        display_name: this.options.displayName,
+      await this.o.onSend({
+        user_id: this.o.user.id,
+        display_name: this.o.displayName,
         x: this.position.x,
         y: this.position.y,
         facing: this.facing,
         sent_at: Date.now()
       });
     } catch (error) {
-      console.error("位置送信エラー:", error);
+      console.warn("位置情報の送信に失敗しました。", error);
     } finally {
       this.sendPending = false;
     }
   }
 
-  frame(timestamp) {
+  frame(time) {
     if (!this.active) return;
 
-    if (!this.lastFrame) {
-      this.lastFrame = timestamp;
-    }
+    if (!this.lastFrame) this.lastFrame = time;
 
-    const delta = Math.min(
-      (timestamp - this.lastFrame) / 1000,
+    const dt = Math.min(
+      (time - this.lastFrame) / 1000,
       0.05
     );
 
-    this.lastFrame = timestamp;
+    this.lastFrame = time;
 
-    const input = this.getInput();
+    const movement = this.input();
 
-    if (input.dx !== 0 || input.dy !== 0) {
+    if (movement.x || movement.y) {
       this.move(
-        input.dx * this.speed * delta,
-        input.dy * this.speed * delta
+        movement.x * this.speed * dt,
+        movement.y * this.speed * dt
       );
 
-      if (timestamp - this.lastSend >= 100) {
-        this.lastSend = timestamp;
+      if (
+        time - this.lastSend >
+        GAME_CONFIG.POSITION_SEND_MS
+      ) {
+        this.lastSend = time;
         this.sendNow();
       }
     }
 
-    // 他プレイヤーの位置を滑らかに補間
-    const blend = 1 - Math.exp(-15 * delta);
+    // 他プレイヤーの位置を滑らかに補間する
+    const blend = 1 - Math.exp(-15 * dt);
 
     for (const player of this.players.values()) {
-      if (player.user_id === this.options.user.id) {
-        continue;
-      }
+      if (player.user_id === this.o.user.id) continue;
 
-      if (
-        typeof player.targetX === "number" &&
-        typeof player.targetY === "number"
-      ) {
+      if (typeof player.targetX === "number") {
         player.x += (player.targetX - player.x) * blend;
         player.y += (player.targetY - player.y) * blend;
 
-        this.createToken(player);
+        this.token(player);
       }
     }
 
-    // 停止中も定期的に位置を知らせる
-    if (timestamp - this.lastHeartbeat >= 1800) {
-      this.lastHeartbeat = timestamp;
+    // 止まっている時も定期的に位置を送信する
+    if (
+      time - this.lastHeartbeat >
+      GAME_CONFIG.POSITION_HEARTBEAT_MS
+    ) {
+      this.lastHeartbeat = time;
 
-      if (input.dx === 0 && input.dy === 0) {
+      if (!movement.x && !movement.y) {
         this.sendNow();
       }
     }
 
-    this.animationId = requestAnimationFrame(this.frame);
+    this.raf = requestAnimationFrame(this.frame);
   }
 
   start() {
@@ -423,56 +396,29 @@ export class SmoothMovement {
 
     this.active = true;
     this.lastFrame = 0;
-    this.lastSend = 0;
-    this.lastHeartbeat = 0;
 
-    window.addEventListener(
-      "keydown",
-      this.handleKeyDown
-    );
+    this.renderLocal();
 
-    window.addEventListener(
-      "keyup",
-      this.handleKeyUp
-    );
-
-    window.addEventListener(
-      "blur",
-      this.handleBlur
-    );
+    window.addEventListener("keydown", this.onDown);
+    window.addEventListener("keyup", this.onUp);
+    window.addEventListener("blur", this.onBlur);
 
     this.setupButtons();
-    this.renderLocal();
-    this.sendNow();
 
-    this.animationId = requestAnimationFrame(this.frame);
+    this.raf = requestAnimationFrame(this.frame);
   }
 
   stop() {
     this.active = false;
     this.keys.clear();
 
-    if (this.animationId !== null) {
-      cancelAnimationFrame(this.animationId);
-      this.animationId = null;
-    }
+    cancelAnimationFrame(this.raf);
 
-    window.removeEventListener(
-      "keydown",
-      this.handleKeyDown
-    );
+    window.removeEventListener("keydown", this.onDown);
+    window.removeEventListener("keyup", this.onUp);
+    window.removeEventListener("blur", this.onBlur);
 
-    window.removeEventListener(
-      "keyup",
-      this.handleKeyUp
-    );
-
-    window.removeEventListener(
-      "blur",
-      this.handleBlur
-    );
-
-    for (const handler of this.buttonHandlers) {
+    for (const handler of this.handlers) {
       handler.button.removeEventListener(
         "pointerdown",
         handler.down
@@ -496,6 +442,6 @@ export class SmoothMovement {
       delete handler.button.dataset.movementBound;
     }
 
-    this.buttonHandlers = [];
+    this.handlers = [];
   }
 }
