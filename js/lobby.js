@@ -1,45 +1,32 @@
 
 import { supabase } from "./supabase.js";
 import { SmoothMovement } from "./smooth-movement.js";
+import { GAME_CONFIG } from "./game-config.js";
+import {
+  getMap,
+  renderWorldMap,
+  createWorldTestState,
+  performWorldTestAction
+} from "./world.js";
 
 let currentRoom = null;
 let currentUser = null;
 let roomChannel = null;
 let lobbyMapChannel = null;
 let mover = null;
+let lobbyName = "";
+let worldTestState = null;
 
 const COLORS = [
-  "#e74c3c",
-  "#3498db",
-  "#f1c40f",
-  "#2ecc71",
-  "#9b59b6",
-  "#e67e22",
-  "#ecf0f1",
-  "#795548",
-  "#ff69b4",
-  "#00bcd4",
-  "#8bc34a",
-  "#607d8b",
-  "#ff5722",
-  "#cddc39",
-  "#673ab7"
-];
-
-const OBSTACLES = [
-  { x: 43, y: 31, width: 14, height: 27 },
-  { x: 18, y: 61, width: 14, height: 9 },
-  { x: 70, y: 19, width: 13, height: 10 }
+  "#e74c3c", "#3498db", "#f1c40f", "#2ecc71", "#9b59b6",
+  "#e67e22", "#ecf0f1", "#795548", "#ff69b4", "#00bcd4",
+  "#8bc34a", "#607d8b", "#ff5722", "#cddc39", "#673ab7"
 ];
 
 function hashId(id) {
-  let value = 0;
-
-  for (const char of id) {
-    value = (value * 31 + char.charCodeAt(0)) >>> 0;
-  }
-
-  return value;
+  let n = 0;
+  for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return n;
 }
 
 function colorFor(id) {
@@ -47,30 +34,24 @@ function colorFor(id) {
 }
 
 function spawnFor(id) {
-  const hash = hashId(id);
-
+  const h = hashId(id);
   const points = [
-    { x: 12 + hash % 15, y: 84 },
-    { x: 38 + hash % 20, y: 84 },
-    { x: 72 + hash % 15, y: 84 },
-    { x: 12 + hash % 15, y: 12 },
-    { x: 76 + hash % 15, y: 84 }
+    { x: 12 + h % 15, y: 84 },
+    { x: 38 + h % 20, y: 84 },
+    { x: 72 + h % 15, y: 84 },
+    { x: 12 + h % 15, y: 12 },
+    { x: 76 + h % 15, y: 84 }
   ];
-
-  return points[hash % points.length];
+  return points[h % points.length];
 }
 
 function makeCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let result = "";
-
+  let s = "";
   for (let i = 0; i < 6; i++) {
-    result += chars[
-      Math.floor(Math.random() * chars.length)
-    ];
+    s += chars[Math.floor(Math.random() * chars.length)];
   }
-
-  return result;
+  return s;
 }
 
 export function getCurrentRoom() {
@@ -81,17 +62,17 @@ export function setCurrentUser(user) {
   currentUser = user;
 }
 
+
+// ==========================================
+// 部屋作成
+// ==========================================
+
 export async function createRoom(settings) {
-  if (!currentUser) {
-    throw new Error("ログインしていません。");
-  }
+  if (!currentUser) throw new Error("ログインしていません。");
 
   const roomCode = makeCode();
 
-  const {
-    data: room,
-    error
-  } = await supabase
+  const { data: room, error } = await supabase
     .from("rooms")
     .insert({
       room_code: roomCode,
@@ -100,16 +81,14 @@ export async function createRoom(settings) {
       host_user_id: currentUser.id,
       map_name: settings.map,
       discussion_seconds: settings.discussionSeconds,
-      max_players: 15
+      max_players: GAME_CONFIG.MAX_PLAYERS
     })
     .select()
     .single();
 
   if (error) throw error;
 
-  const {
-    error: memberError
-  } = await supabase
+  const { error: memberError } = await supabase
     .from("room_members")
     .insert({
       room_id: room.id,
@@ -121,76 +100,57 @@ export async function createRoom(settings) {
     });
 
   if (memberError) {
-    await supabase
-      .from("rooms")
-      .delete()
-      .eq("id", room.id);
-
+    const cleanup = await supabase.from("rooms").delete().eq("id", room.id);
+    if (cleanup.error) console.error("作成失敗後の部屋削除も失敗", cleanup.error);
     throw memberError;
   }
 
   currentRoom = room;
-
   return room;
 }
 
+
+// ==========================================
+// 公開部屋一覧
+// ==========================================
+
 export async function getOpenRooms() {
-  const {
-    data,
-    error
-  } = await supabase
+  const { data, error } = await supabase
     .from("rooms")
-    .select(
-      "id,room_code,map_name,discussion_seconds,created_at,max_players"
-    )
+    .select("id,room_code,map_name,discussion_seconds,created_at,max_players")
     .eq("visibility", "open")
     .eq("status", "waiting")
     .order("created_at", { ascending: false });
 
   if (error) throw error;
 
-  const rooms = [];
-
-  for (const room of data ?? []) {
-    const {
-      count,
-      error: countError
-    } = await supabase
+  const rows = await Promise.all((data ?? []).map(async room => {
+    const { count, error: countError } = await supabase
       .from("room_members")
-      .select("id", {
-        count: "exact",
-        head: true
-      })
+      .select("id", { count: "exact", head: true })
       .eq("room_id", room.id)
       .is("left_at", null);
 
     if (countError) throw countError;
 
-    const activeCount = count ?? 0;
+    return { ...room, active_count: count ?? 0 };
+  }));
 
-    if (
-      activeCount > 0 &&
-      activeCount < (room.max_players || 15)
-    ) {
-      rooms.push({
-        ...room,
-        active_count: activeCount
-      });
-    }
-  }
-
-  return rooms;
+  return rows.filter(room =>
+    room.active_count > 0 &&
+    room.active_count <= (room.max_players || GAME_CONFIG.MAX_PLAYERS)
+  );
 }
 
-export async function joinRoomByCode(code, displayName) {
-  if (!currentUser) {
-    throw new Error("ログインしていません。");
-  }
 
-  const {
-    data,
-    error
-  } = await supabase.rpc("join_room_by_code", {
+// ==========================================
+// 部屋参加
+// ==========================================
+
+export async function joinRoomByCode(code, displayName) {
+  if (!currentUser) throw new Error("ログインしていません。");
+
+  const { data, error } = await supabase.rpc("join_room_by_code", {
     p_room_code: code.trim().toUpperCase(),
     p_display_name: displayName
   });
@@ -198,21 +158,14 @@ export async function joinRoomByCode(code, displayName) {
   if (error) throw error;
 
   const room = Array.isArray(data) ? data[0] : data;
-
-  if (!room) {
-    throw new Error("部屋が見つからないか、参加できません。");
-  }
+  if (!room) throw new Error("部屋が見つからないか、参加できません。");
 
   currentRoom = room;
-
   return room;
 }
 
 export async function joinOpenRoom(roomId, displayName) {
-  const {
-    data: room,
-    error
-  } = await supabase
+  const { data: room, error } = await supabase
     .from("rooms")
     .select("room_code")
     .eq("id", roomId)
@@ -221,31 +174,32 @@ export async function joinOpenRoom(roomId, displayName) {
     .maybeSingle();
 
   if (error) throw error;
-
-  if (!room) {
-    throw new Error("部屋が見つかりません。");
-  }
+  if (!room) throw new Error("部屋が見つかりません。");
 
   return joinRoomByCode(room.room_code, displayName);
 }
 
+
+// ==========================================
+// 参加者取得
+// ==========================================
+
 export async function getRoomMembers() {
   if (!currentRoom) return [];
 
-  const {
-    data,
-    error
-  } = await supabase.rpc(
+  const { data, error } = await supabase.rpc(
     "get_room_members_for_client",
-    {
-      p_room_id: currentRoom.id
-    }
+    { p_room_id: currentRoom.id }
   );
 
   if (error) throw error;
-
   return data ?? [];
 }
+
+
+// ==========================================
+// 退出・部屋削除
+// ==========================================
 
 export async function leaveRoom() {
   if (!currentRoom || !currentUser) return;
@@ -255,9 +209,7 @@ export async function leaveRoom() {
   await stopLobbyMap();
   stopRoomUpdates();
 
-  const {
-    error
-  } = await supabase
+  const { error } = await supabase
     .from("room_members")
     .update({
       left_at: new Date().toISOString(),
@@ -279,9 +231,7 @@ export async function deleteCurrentRoom() {
 
   const roomId = currentRoom.id;
 
-  const {
-    error
-  } = await supabase
+  const { error } = await supabase
     .from("rooms")
     .delete()
     .eq("id", roomId)
@@ -292,7 +242,12 @@ export async function deleteCurrentRoom() {
   currentRoom = null;
 }
 
-export function startRoomUpdates(onUpdate) {
+
+// ==========================================
+// ロビーのRealtime更新
+// ==========================================
+
+export async function startRoomUpdates(onUpdate) {
   if (!currentRoom) return;
 
   stopRoomUpdates();
@@ -307,12 +262,7 @@ export function startRoomUpdates(onUpdate) {
         table: "room_members",
         filter: "room_id=eq." + currentRoom.id
       },
-      payload => {
-        onUpdate({
-          ...payload,
-          table: "room_members"
-        });
-      }
+      payload => onUpdate({ ...payload, table: "room_members" })
     )
     .on(
       "postgres_changes",
@@ -322,18 +272,11 @@ export function startRoomUpdates(onUpdate) {
         table: "rooms",
         filter: "id=eq." + currentRoom.id
       },
-      payload => {
-        onUpdate({
-          ...payload,
-          table: "rooms"
-        });
-      }
+      payload => onUpdate({ ...payload, table: "rooms" })
     )
     .subscribe(status => {
       if (status === "CHANNEL_ERROR") {
-        console.error(
-          "ロビー更新チャンネルに接続できません。"
-        );
+        console.error("ロビー更新チャンネルに接続できません。");
       }
     });
 }
@@ -345,62 +288,144 @@ export function stopRoomUpdates() {
   }
 }
 
-export async function startLobbyMap(
-  room,
-  user,
-  displayName
-) {
+
+// ==========================================
+// テスト用操作ボタン
+// ==========================================
+
+function createWorldTestControls() {
+  const old = document.getElementById("world-test-controls");
+  if (old) old.remove();
+
+  const mapElement = document.getElementById("lobby-map");
+  if (!mapElement) return;
+
+  const controls = document.createElement("div");
+  controls.id = "world-test-controls";
+
+  Object.assign(controls.style, {
+    marginTop: "12px",
+    padding: "12px",
+    borderRadius: "8px",
+    background: "#2b3042",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "8px",
+    alignItems: "center"
+  });
+
+  const heading = document.createElement("strong");
+  heading.textContent = "マップ機能テスト";
+  heading.style.width = "100%";
+  controls.append(heading);
+
+  const status = document.createElement("p");
+  status.id = "world-test-status";
+  status.textContent = "タスク・ベント・サボタージュをテストできます。";
+  status.style.width = "100%";
+  status.style.margin = "4px 0";
+  controls.append(status);
+
+  const actions = [
+    { id: "test-task-button", label: "近くのタスクを完了" },
+    { id: "test-vent-button", label: "ベントを使用" },
+    { id: "test-sabotage-button", label: "サボタージュ／修理" }
+  ];
+
+  for (const action of actions) {
+    const button = document.createElement("button");
+    button.id = action.id;
+    button.textContent = action.label;
+    button.type = "button";
+    controls.append(button);
+  }
+
+  mapElement.insertAdjacentElement("afterend", controls);
+
+  document.getElementById("test-task-button")
+    .addEventListener("click", () => runWorldTestAction("task"));
+
+  document.getElementById("test-vent-button")
+    .addEventListener("click", () => runWorldTestAction("vent"));
+
+  document.getElementById("test-sabotage-button")
+    .addEventListener("click", () => runWorldTestAction("sabotage"));
+}
+
+
+function runWorldTestAction(action) {
+  if (!mover || !currentRoom || !worldTestState) return;
+
+  const result = performWorldTestAction(
+    action,
+    mover.getPosition(),
+    currentRoom.map_name,
+    worldTestState
+  );
+
+  worldTestState = result.state;
+
+  if (result.teleport) {
+    mover.teleport(result.teleport.x, result.teleport.y);
+    mover.sendNow();
+  }
+
+  const status = document.getElementById("world-test-status");
+  if (status) {
+    status.textContent = result.message;
+  }
+}
+
+
+// ==========================================
+// マップ開始
+// ==========================================
+
+export async function startLobbyMap(room, user, displayName) {
   await stopLobbyMap();
 
   currentRoom = room;
   currentUser = user;
+  lobbyName = displayName;
+  worldTestState = createWorldTestState();
+
+  const mapElement = document.getElementById("lobby-map");
+  if (!mapElement) throw new Error("マップ表示場所がありません。");
+
+  const map = getMap(room.map_name);
+  renderWorldMap(mapElement, room.map_name);
 
   const start = spawnFor(user.id);
 
+  createWorldTestControls();
+
   lobbyMapChannel = supabase.channel(
     "lobby-map-" + room.id,
-    {
-      config: {
-        broadcast: {
-          self: false
-        }
-      }
-    }
+    { config: { broadcast: { self: false } } }
   );
 
   lobbyMapChannel.on(
     "broadcast",
     { event: "position" },
-    ({ payload }) => {
-      mover?.updateRemote(payload);
-    }
+    ({ payload }) => mover?.updateRemote(payload)
   );
 
   lobbyMapChannel.on(
     "broadcast",
     { event: "left" },
     ({ payload }) => {
-      if (payload?.user_id) {
-        mover?.removeRemote(payload.user_id);
-      }
+      if (payload?.user_id) mover?.removeRemote(payload.user_id);
     }
   );
 
   await new Promise((resolve, reject) => {
     lobbyMapChannel.subscribe(status => {
-      if (status === "SUBSCRIBED") {
-        resolve();
-      }
+      if (status === "SUBSCRIBED") resolve();
 
-      if (
-        status === "CHANNEL_ERROR" ||
-        status === "TIMED_OUT"
-      ) {
-        reject(
-          new Error(
-            "ロビーマップの同期に失敗しました。Realtime設定を確認してください。"
-          )
-        );
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        reject(new Error(
+          "マップ同期に失敗しました。Supabase Realtime設定を確認してください。"
+        ));
       }
     });
   });
@@ -408,7 +433,6 @@ export async function startLobbyMap(
   mover = new SmoothMovement({
     layerId: "lobby-player-layer",
     scopeId: "waiting-screen",
-
     tokenPrefix: "lobby-player-",
     tokenClass: "lobby-player-token",
     bodyClass: "lobby-player-body",
@@ -419,20 +443,17 @@ export async function startLobbyMap(
 
     user,
     displayName,
-
     x: start.x,
     y: start.y,
 
-    speed: 24,
-    radius: 1.7,
-    obstacles: OBSTACLES,
+    speed: GAME_CONFIG.PLAYER_SPEED,
+    radius: GAME_CONFIG.PLAYER_RADIUS,
+    obstacles: map.obstacles,
 
     onSend: async payload => {
       if (!lobbyMapChannel) return;
 
-      const {
-        error
-      } = await lobbyMapChannel.send({
+      const { error } = await lobbyMapChannel.send({
         type: "broadcast",
         event: "position",
         payload: {
@@ -442,17 +463,14 @@ export async function startLobbyMap(
       });
 
       if (error) {
-        console.warn(
-          "位置送信失敗:",
-          error.message
-        );
+        console.warn("位置送信失敗", error.message);
       }
     }
   });
 
   mover.start();
 
-  // すでに参加している人を表示する
+  // 既に部屋にいる人を表示する
   const members = await getRoomMembers();
 
   for (const member of members) {
@@ -470,8 +488,13 @@ export async function startLobbyMap(
     });
   }
 
-  await mover.sendNow();
+  await mover.sendNow?.();
 }
+
+
+// ==========================================
+// マップ停止
+// ==========================================
 
 export async function stopLobbyMap() {
   if (mover) {
@@ -479,18 +502,21 @@ export async function stopLobbyMap() {
     mover = null;
   }
 
+  const controls = document.getElementById("world-test-controls");
+  if (controls) controls.remove();
+
   if (lobbyMapChannel) {
     if (currentUser) {
       await lobbyMapChannel.send({
         type: "broadcast",
         event: "left",
-        payload: {
-          user_id: currentUser.id
-        }
+        payload: { user_id: currentUser.id }
       });
     }
 
     await supabase.removeChannel(lobbyMapChannel);
     lobbyMapChannel = null;
   }
+
+  worldTestState = null;
 }
