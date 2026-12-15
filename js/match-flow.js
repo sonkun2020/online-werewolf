@@ -1331,35 +1331,6 @@ function showMeetingFinished() {
 
 
 /* =====================================================
-   エラー表示
-===================================================== */
-
-(error) {
-  console.error("試合進行エラー:", error);
-
-  const text = error?.message || String(error);
-
-  const roleScreen = $("role-screen");
-
-  if (
-    roleScreen &&
-    !roleScreen.classList.contains("hidden")
-  ) {
-    $("role-message").textContent = text;
-
-  } else {
-    const message = $("movement-message");
-
-    if (message) {
-      message.textContent = text;
-    } else {
-      setWaitingMessage(text);
-    }
-  }
-}
-
-
-/* =====================================================
    チャンネル停止
 ===================================================== */
 
