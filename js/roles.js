@@ -649,3 +649,32 @@ export function getRolesByPool(pool) {
 export function getRoleById(id) {
   return ROLES.find(role => role.id === id) ?? null;
 }
+
+export const FACTION_VICTORY_RULES = {
+  village: {
+    description: "インポスター陣営を全滅させる、または村陣営の全タスクを完了する。"
+  },
+
+  impostor: {
+    description: "残り人数とインポスター陣営の人数が同じになり、キル可能な役職が他陣営に残っていない場合に勝利する。"
+  },
+
+  third: {
+    description: "役職ごとに異なる個別勝利条件を判定する。"
+  },
+
+  jackal: {
+    description: "インポスター陣営と同じ条件で勝利する。ジャッカル陣営は第三陣営の人数枠に含む。"
+  }
+};
+
+export const TAKEOVER_PRIORITY = [
+  "god",
+  "fox",
+  "onmyoji",
+  "tuna",
+  "spelunker",
+  "jekyll_hyde",
+  "sloth",
+  "chicken"
+];
