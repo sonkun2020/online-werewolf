@@ -1334,7 +1334,7 @@ function showMeetingFinished() {
    エラー表示
 ===================================================== */
 
-function showMatchError(error) {
+(error) {
   console.error("試合進行エラー:", error);
 
   const text = error?.message || String(error);
