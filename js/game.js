@@ -2,36 +2,33 @@
 import { supabase, getAccessToken } from "./supabase.js";
 
 /* =====================================================
-   ONLINE GAME - GAME.JS
-   移動 / 位置同期 / キル / 通報 / 会議 / 投票
-   ===================================================== */
+   ゲーム状態
+===================================================== */
 
 let movementChannel = null;
 let movementTimer = null;
 let heartbeatTimer = null;
-let positionSaveTimer = null;
+let syncTimer = null;
 
 let currentRoom = null;
 let currentUser = null;
 let currentName = "";
 
 let players = new Map();
+let deadBodies = new Map();
+
 let myPosition = { x: 50, y: 50 };
+let lastServerPosition = { x: 50, y: 50 };
 
 let pressedDirections = new Set();
 let lastMoveTime = 0;
-let lastPositionSaveTime = 0;
+let lastSyncTime = 0;
 let mobileControlsReady = false;
-let positionSaveRunning = false;
+let movementLocked = false;
 
 const MOVE_INTERVAL = 100;
 const MOVE_DISTANCE = 1.5;
 const PLAYER_RADIUS = 1.5;
-
-const MAP_WIDTH = 100;
-const MAP_HEIGHT = 100;
-
-const POSITION_SAVE_INTERVAL = 200;
 
 const COLORS = [
   "#e74c3c",
@@ -57,21 +54,10 @@ const GAME_OBSTACLES = [
   { x: 42, y: 76, width: 28, height: 4 }
 ];
 
-const gameEventListeners = new Set();
-
 
 /* =====================================================
    共通処理
-   ===================================================== */
-
-function getElement(id) {
-  return document.getElementById(id);
-}
-
-function setMessage(id, message) {
-  const element = getElement(id);
-  if (element) element.textContent = message;
-}
+===================================================== */
 
 function getPlayerColor(userId) {
   let value = 0;
@@ -87,18 +73,16 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function circleHitsRect(x, y, radius, rect) {
-  const closestX = clamp(
-    x,
-    rect.x,
-    rect.x + rect.width
+function distanceBetween(a, b) {
+  return Math.sqrt(
+    Math.pow(a.x - b.x, 2) +
+    Math.pow(a.y - b.y, 2)
   );
+}
 
-  const closestY = clamp(
-    y,
-    rect.y,
-    rect.y + rect.height
-  );
+function circleHitsRect(x, y, radius, rect) {
+  const closestX = clamp(x, rect.x, rect.x + rect.width);
+  const closestY = clamp(y, rect.y, rect.y + rect.height);
 
   const dx = x - closestX;
   const dy = y - closestY;
@@ -120,11 +104,6 @@ function canMoveTo(x, y) {
   return true;
 }
 
-
-/* =====================================================
-   プレイヤー情報
-   ===================================================== */
-
 function getSpawnPosition(userId) {
   let value = 0;
 
@@ -144,9 +123,7 @@ function getSpawnPosition(userId) {
   const start = value % candidates.length;
 
   for (let i = 0; i < candidates.length; i++) {
-    const point = candidates[
-      (start + i) % candidates.length
-    ];
+    const point = candidates[(start + i) % candidates.length];
 
     if (canMoveTo(point.x, point.y)) {
       return { ...point };
@@ -156,8 +133,16 @@ function getSpawnPosition(userId) {
   return { x: 10, y: 10 };
 }
 
+
+/* =====================================================
+   プレイヤー表示
+===================================================== */
+
 function updatePlayerPosition(player) {
-  const token = getElement("player-" + player.user_id);
+  const token = document.getElementById(
+    "player-" + player.user_id
+  );
+
   if (!token) return;
 
   token.style.left = player.x + "%";
@@ -165,10 +150,12 @@ function updatePlayerPosition(player) {
 }
 
 function renderPlayer(player) {
-  const layer = getElement("player-layer");
+  const layer = document.getElementById("player-layer");
   if (!layer) return;
 
-  let token = getElement("player-" + player.user_id);
+  let token = document.getElementById(
+    "player-" + player.user_id
+  );
 
   if (!token) {
     token = document.createElement("div");
@@ -190,34 +177,21 @@ function renderPlayer(player) {
     player.user_id === currentUser?.id
   );
 
-  token.classList.toggle(
-    "is-dead",
-    player.is_alive === false
-  );
-
   token.style.setProperty(
     "--player-color",
     getPlayerColor(player.user_id)
   );
 
-  const nameElement = token.querySelector(".player-name");
+  token.querySelector(".player-name").textContent =
+    player.display_name;
 
-  if (nameElement) {
-    nameElement.textContent =
-      player.display_name || "プレイヤー";
-  }
-
-  if (player.is_alive === false) {
-    token.style.opacity = "0.4";
-  } else {
-    token.style.opacity = "1";
-  }
+  token.classList.toggle("player-dead", player.is_alive === false);
 
   updatePlayerPosition(player);
 }
 
 function renderAllPlayers() {
-  const layer = getElement("player-layer");
+  const layer = document.getElementById("player-layer");
   if (!layer) return;
 
   layer.innerHTML = "";
@@ -230,43 +204,46 @@ function renderAllPlayers() {
 }
 
 function updatePlayerCount() {
-  const count = getElement("game-player-count");
+  const count = document.getElementById("game-player-count");
 
   if (count) {
     count.textContent = players.size + "人";
   }
 }
 
+function updateGameMessage(message) {
+  const element = document.getElementById("movement-message");
 
-/* =====================================================
-   Broadcast送信・受信
-   ===================================================== */
-
-async function broadcastEvent(event, payload) {
-  if (!movementChannel) return;
-
-  const { error } = await movementChannel.send({
-    type: "broadcast",
-    event,
-    payload
-  });
-
-  if (error) {
-    console.error("イベント送信エラー:", error);
+  if (element) {
+    element.textContent = message;
   }
 }
 
-async function sendPosition() {
+
+/* =====================================================
+   他プレイヤーとの位置同期
+===================================================== */
+
+async function broadcastPosition() {
   if (!movementChannel || !currentUser) return;
 
-  await broadcastEvent("position", {
+  const payload = {
     user_id: currentUser.id,
     display_name: currentName,
     x: myPosition.x,
     y: myPosition.y,
-    is_alive: true,
     sent_at: Date.now()
+  };
+
+  const { error } = await movementChannel.send({
+    type: "broadcast",
+    event: "position",
+    payload
   });
+
+  if (error) {
+    console.error("位置送信エラー:", error);
+  }
 }
 
 function receivePosition(payload) {
@@ -285,84 +262,124 @@ function receivePosition(payload) {
   const player = {
     user_id: payload.user_id,
     display_name: payload.display_name.slice(0, 24),
-    x: clamp(payload.x, 0, MAP_WIDTH),
-    y: clamp(payload.y, 0, MAP_HEIGHT),
-    is_alive: payload.is_alive !== false
+    x: clamp(payload.x, 0, 100),
+    y: clamp(payload.y, 0, 100),
+    is_alive: true
   };
 
-  players.set(player.user_id, player);
+  const oldPlayer = players.get(player.user_id);
 
+  if (oldPlayer?.is_alive === false) {
+    return;
+  }
+
+  players.set(player.user_id, player);
   renderPlayer(player);
   updatePlayerCount();
 }
 
-function receiveGameEvent(payload) {
-  if (!payload || typeof payload.type !== "string") {
-    return;
+function receivePlayerLeft(payload) {
+  if (!payload?.user_id) return;
+
+  players.delete(payload.user_id);
+
+  const token = document.getElementById(
+    "player-" + payload.user_id
+  );
+
+  if (token) token.remove();
+
+  updatePlayerCount();
+}
+
+function receivePlayerDied(payload) {
+  if (!payload?.user_id) return;
+
+  const player = players.get(payload.user_id);
+
+  if (player) {
+    player.is_alive = false;
+    players.set(payload.user_id, player);
+    renderPlayer(player);
   }
 
-  for (const listener of gameEventListeners) {
-    try {
-      listener(payload);
-    } catch (error) {
-      console.error("ゲームイベント処理エラー:", error);
-    }
+  if (
+    typeof payload.x === "number" &&
+    typeof payload.y === "number"
+  ) {
+    deadBodies.set(payload.user_id, {
+      user_id: payload.user_id,
+      display_name: payload.display_name || "プレイヤー",
+      x: payload.x,
+      y: payload.y
+    });
   }
 }
 
 
 /* =====================================================
-   位置をサーバーへ保存
-   ===================================================== */
+   サーバー位置同期
+===================================================== */
 
 async function savePositionToServer() {
-  if (!currentRoom || !currentUser) return;
-  if (positionSaveRunning) return;
+  if (!currentRoom || !currentUser || movementLocked) return;
 
   const now = Date.now();
 
-  if (now - lastPositionSaveTime < POSITION_SAVE_INTERVAL) {
+  if (now - lastSyncTime < 180) return;
+
+  lastSyncTime = now;
+
+  const { data, error } = await supabase.rpc(
+    "update_my_match_position",
+    {
+      p_room_id: currentRoom.id,
+      p_x: myPosition.x,
+      p_y: myPosition.y
+    }
+  );
+
+  if (error) {
+    console.warn("位置同期に失敗:", error.message);
+
+    myPosition = { ...lastServerPosition };
+
+    const me = players.get(currentUser.id);
+
+    if (me) {
+      me.x = myPosition.x;
+      me.y = myPosition.y;
+      renderPlayer(me);
+    }
+
+    updateGameMessage("位置同期エラー：" + error.message);
     return;
   }
 
-  lastPositionSaveTime = now;
-  positionSaveRunning = true;
+  if (data?.success) {
+    lastServerPosition = {
+      x: Number(data.x),
+      y: Number(data.y)
+    };
 
-  try {
-    const { data, error } = await supabase.rpc(
-      "update_my_match_position",
-      {
-        p_room_id: currentRoom.id,
-        p_x: myPosition.x,
-        p_y: myPosition.y
-      }
-    );
+    myPosition = { ...lastServerPosition };
 
-    if (error) {
-      throw error;
+    const me = players.get(currentUser.id);
+
+    if (me) {
+      me.x = myPosition.x;
+      me.y = myPosition.y;
+      renderPlayer(me);
     }
 
-    if (data?.success !== true) {
-      throw new Error("位置保存に失敗しました。");
-    }
-
-  } catch (error) {
-    console.error("位置保存エラー:", error);
-
-    setMessage(
-      "movement-message",
-      "位置同期エラー：" + (error.message || "通信に失敗しました。")
-    );
-
-  } finally {
-    positionSaveRunning = false;
+    await broadcastPosition();
   }
 }
 
 
 /* =====================================================
    自分の移動
-   ===================================================== */
+===================================================== */
 
 function moveWithCollision(dx, dy) {
   const nextX = clamp(
@@ -387,7 +404,7 @@ function moveWithCollision(dx, dy) {
 }
 
 function movePlayer(dx, dy) {
-  if (!movementChannel || !currentUser) return;
+  if (!movementChannel || !currentUser || movementLocked) return;
 
   moveWithCollision(
     dx * MOVE_DISTANCE,
@@ -403,13 +420,12 @@ function movePlayer(dx, dy) {
   };
 
   players.set(currentUser.id, me);
-
   renderPlayer(me);
-
-  sendPosition();
 }
 
 function moveFromInput() {
+  if (movementLocked) return;
+
   let dx = 0;
   let dy = 0;
 
@@ -430,14 +446,13 @@ function moveFromInput() {
   if (now - lastMoveTime < MOVE_INTERVAL) return;
 
   lastMoveTime = now;
-
   movePlayer(dx, dy);
 }
 
 
 /* =====================================================
-   キーボード
-   ===================================================== */
+   キーボード操作
+===================================================== */
 
 function keyToDirection(key) {
   switch (key.toLowerCase()) {
@@ -467,7 +482,7 @@ function handleKeyDown(event) {
 
   if (!direction) return;
 
-  const screen = getElement("game-screen");
+  const screen = document.getElementById("game-screen");
 
   if (!screen || screen.classList.contains("hidden")) {
     return;
@@ -482,7 +497,6 @@ function handleKeyDown(event) {
   }
 
   event.preventDefault();
-
   pressedDirections.add(direction);
 }
 
@@ -513,14 +527,12 @@ function removeKeyboard() {
 
 /* =====================================================
    スマホ操作
-   ===================================================== */
+===================================================== */
 
 function setupMobileControls() {
   if (mobileControlsReady) return;
 
-  const buttons = document.querySelectorAll(
-    ".direction-button"
-  );
+  const buttons = document.querySelectorAll(".direction-button");
 
   buttons.forEach(button => {
     const direction = button.dataset.direction;
@@ -528,7 +540,7 @@ function setupMobileControls() {
     button.addEventListener("pointerdown", event => {
       event.preventDefault();
 
-      const screen = getElement("game-screen");
+      const screen = document.getElementById("game-screen");
 
       if (!screen || screen.classList.contains("hidden")) {
         return;
@@ -559,8 +571,8 @@ function setupMobileControls() {
 
 
 /* =====================================================
-   試合開始
-   ===================================================== */
+   ゲーム開始処理
+===================================================== */
 
 export async function startGame(roomId) {
   const token = await getAccessToken();
@@ -596,14 +608,10 @@ export async function startGame(roomId) {
 
 
 /* =====================================================
-   移動・Realtime開始
-   ===================================================== */
+   ゲーム画面・位置同期開始
+===================================================== */
 
-export async function initializeMovement(
-  room,
-  user,
-  displayName
-) {
+export async function initializeMovement(room, user, displayName) {
   await stopMovement();
 
   currentRoom = room;
@@ -611,46 +619,59 @@ export async function initializeMovement(
   currentName = displayName;
 
   players = new Map();
+  deadBodies = new Map();
+
+  movementLocked = false;
 
   myPosition = getSpawnPosition(user.id);
-
-  // サーバー側で決定した初期位置を取得
-  const { data: spawnData, error: spawnError } =
-    await supabase.rpc(
-      "initialize_my_match_position",
-      {
-        p_room_id: room.id
-      }
-    );
-
-  if (spawnError) {
-    throw new Error(
-      "初期位置を取得できません: " + spawnError.message
-    );
-  }
-
-  if (
-    typeof spawnData?.x === "number" &&
-    typeof spawnData?.y === "number"
-  ) {
-    myPosition = {
-      x: spawnData.x,
-      y: spawnData.y
-    };
-  }
+  lastServerPosition = { ...myPosition };
 
   const mapName = room.map_name === "airship"
     ? "THE AIRSHIP"
     : "POLUS";
 
-  setMessage("game-map-name", mapName);
+  const mapNameElement = document.getElementById("game-map-name");
 
-  setMessage(
-    "game-player-name",
-    "プレイヤー：" + displayName
+  if (mapNameElement) {
+    mapNameElement.textContent = mapName;
+  }
+
+  const playerNameElement = document.getElementById("game-player-name");
+
+  if (playerNameElement) {
+    playerNameElement.textContent = "プレイヤー：" + displayName;
+  }
+
+  const statusElement = document.getElementById("game-status");
+
+  if (statusElement) {
+    statusElement.textContent = "移動できます";
+  }
+
+  // サーバー側で初期位置を取得
+  const { data: spawnData, error: spawnError } = await supabase.rpc(
+    "initialize_my_match_position",
+    {
+      p_room_id: room.id
+    }
   );
 
-  setMessage("game-status", "移動できます");
+  if (spawnError) {
+    throw new Error("初期位置の取得に失敗しました: " + spawnError.message);
+  }
+
+  if (
+    spawnData?.success &&
+    typeof spawnData.x === "number" &&
+    typeof spawnData.y === "number"
+  ) {
+    myPosition = {
+      x: spawnData.x,
+      y: spawnData.y
+    };
+
+    lastServerPosition = { ...myPosition };
+  }
 
   const me = {
     user_id: user.id,
@@ -661,7 +682,6 @@ export async function initializeMovement(
   };
 
   players.set(user.id, me);
-
   renderAllPlayers();
 
   movementChannel = supabase.channel(
@@ -684,46 +704,32 @@ export async function initializeMovement(
   movementChannel.on(
     "broadcast",
     { event: "player_left" },
-    ({ payload }) => {
-      if (!payload?.user_id) return;
-
-      players.delete(payload.user_id);
-
-      const token = getElement(
-        "player-" + payload.user_id
-      );
-
-      if (token) token.remove();
-
-      updatePlayerCount();
-    }
+    ({ payload }) => receivePlayerLeft(payload)
   );
 
   movementChannel.on(
     "broadcast",
-    { event: "game_event" },
-    ({ payload }) => receiveGameEvent(payload)
+    { event: "player_died" },
+    ({ payload }) => receivePlayerDied(payload)
+  );
+
+  movementChannel.on(
+    "broadcast",
+    { event: "meeting_changed" },
+    () => {
+      window.dispatchEvent(
+        new CustomEvent("game:meeting-updated")
+      );
+    }
   );
 
   await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      reject(
-        new Error("位置同期チャンネルへの接続がタイムアウトしました。")
-      );
-    }, 15000);
-
     movementChannel.subscribe(status => {
       if (status === "SUBSCRIBED") {
-        clearTimeout(timeout);
         resolve();
       }
 
-      if (
-        status === "CHANNEL_ERROR" ||
-        status === "TIMED_OUT"
-      ) {
-        clearTimeout(timeout);
-
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
         reject(
           new Error("位置同期チャンネルに接続できませんでした。")
         );
@@ -731,42 +737,50 @@ export async function initializeMovement(
     });
   });
 
-  await sendPosition();
-
-  heartbeatTimer = setInterval(() => {
-    sendPosition();
-  }, 2000);
-
-  positionSaveTimer = setInterval(() => {
-    savePositionToServer();
-  }, POSITION_SAVE_INTERVAL);
+  await broadcastPosition();
 
   movementTimer = setInterval(
     moveFromInput,
     MOVE_INTERVAL
   );
 
+  syncTimer = setInterval(
+    savePositionToServer,
+    200
+  );
+
+  heartbeatTimer = setInterval(() => {
+    broadcastPosition();
+  }, 2000);
+
   setupKeyboard();
   setupMobileControls();
 
-  setMessage(
-    "movement-message",
-    "オンライン位置同期中"
-  );
+  updateGameMessage("オンライン位置同期中");
 }
 
 
 /* =====================================================
    キル
-   ===================================================== */
+===================================================== */
 
 export async function killPlayer(targetUserId) {
   if (!currentRoom || !currentUser) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   if (!targetUserId) {
     throw new Error("対象プレイヤーが指定されていません。");
+  }
+
+  const target = players.get(targetUserId);
+
+  if (!target) {
+    throw new Error("対象プレイヤーが見つかりません。");
+  }
+
+  if (target.is_alive === false) {
+    throw new Error("対象プレイヤーは既に死亡しています。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -782,18 +796,47 @@ export async function killPlayer(targetUserId) {
   }
 
   if (!data?.success) {
-    throw new Error("キルに失敗しました。");
+    throw new Error(data?.message || "キルに失敗しました。");
   }
 
-  await broadcastEvent("game_event", {
-    type: "player_killed",
-    actor_user_id: currentUser.id,
-    target_user_id: data.self_died
-      ? currentUser.id
-      : targetUserId,
-    self_died: data.self_died === true,
-    sent_at: Date.now()
-  });
+  const selfDied = data.self_died === true;
+  const victimId = selfDied ? currentUser.id : targetUserId;
+
+  const victim = players.get(victimId);
+
+  if (victim) {
+    victim.is_alive = false;
+    players.set(victimId, victim);
+    renderPlayer(victim);
+
+    deadBodies.set(victimId, {
+      user_id: victimId,
+      display_name: victim.display_name,
+      x: victim.x,
+      y: victim.y
+    });
+  }
+
+  if (movementChannel && victim) {
+    await movementChannel.send({
+      type: "broadcast",
+      event: "player_died",
+      payload: {
+        user_id: victimId,
+        display_name: victim.display_name,
+        x: victim.x,
+        y: victim.y
+      }
+    });
+  }
+
+  if (selfDied) {
+    movementLocked = true;
+    stopInput();
+    updateGameMessage("シェリフの誤射により死亡しました。");
+  } else {
+    updateGameMessage("キルしました。");
+  }
 
   return data;
 }
@@ -801,15 +844,15 @@ export async function killPlayer(targetUserId) {
 
 /* =====================================================
    死体通報
-   ===================================================== */
+===================================================== */
 
 export async function reportBody(bodyUserId) {
   if (!currentRoom || !currentUser) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   if (!bodyUserId) {
-    throw new Error("通報対象が指定されていません。");
+    throw new Error("通報する死体を選択してください。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -828,23 +871,32 @@ export async function reportBody(bodyUserId) {
     throw new Error("通報に失敗しました。");
   }
 
-  await broadcastEvent("game_event", {
-    type: "meeting_started",
-    reporter_user_id: currentUser.id,
-    sent_at: Date.now()
-  });
+  movementLocked = true;
+  stopInput();
+
+  if (movementChannel) {
+    await movementChannel.send({
+      type: "broadcast",
+      event: "meeting_changed",
+      payload: {
+        phase: "discussion"
+      }
+    });
+  }
+
+  updateGameMessage("会議が始まりました。");
 
   return data;
 }
 
 
 /* =====================================================
-   会議状態取得
-   ===================================================== */
+   会議情報取得
+===================================================== */
 
 export async function getMeetingState() {
   if (!currentRoom) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -855,9 +907,14 @@ export async function getMeetingState() {
   );
 
   if (error) {
-    throw new Error(
-      "会議情報を取得できません: " + error.message
-    );
+    throw new Error("会議情報の取得に失敗しました: " + error.message);
+  }
+
+  if (data?.active) {
+    movementLocked = true;
+    stopInput();
+  } else {
+    movementLocked = false;
   }
 
   return data;
@@ -866,11 +923,11 @@ export async function getMeetingState() {
 
 /* =====================================================
    投票開始
-   ===================================================== */
+===================================================== */
 
 export async function beginVoting() {
   if (!currentRoom) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -884,14 +941,15 @@ export async function beginVoting() {
     throw new Error(error.message);
   }
 
-  if (!data?.success) {
-    throw new Error("投票を開始できませんでした。");
+  if (movementChannel) {
+    await movementChannel.send({
+      type: "broadcast",
+      event: "meeting_changed",
+      payload: {
+        phase: "voting"
+      }
+    });
   }
-
-  await broadcastEvent("game_event", {
-    type: "voting_started",
-    sent_at: Date.now()
-  });
 
   return data;
 }
@@ -899,14 +957,11 @@ export async function beginVoting() {
 
 /* =====================================================
    投票
-   ===================================================== */
+===================================================== */
 
-export async function castVote(
-  targetUserId,
-  isSkip = false
-) {
+export async function castVote(targetUserId, isSkip = false) {
   if (!currentRoom) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -914,7 +969,7 @@ export async function castVote(
     {
       p_room_id: currentRoom.id,
       p_target_user_id: targetUserId || null,
-      p_is_skip: isSkip === true
+      p_is_skip: isSkip
     }
   );
 
@@ -922,26 +977,17 @@ export async function castVote(
     throw new Error(error.message);
   }
 
-  if (!data?.success) {
-    throw new Error("投票に失敗しました。");
-  }
-
-  await broadcastEvent("game_event", {
-    type: "vote_cast",
-    sent_at: Date.now()
-  });
-
   return data;
 }
 
 
 /* =====================================================
-   投票終了・追放
-   ===================================================== */
+   投票終了
+===================================================== */
 
 export async function finishMeeting() {
   if (!currentRoom) {
-    throw new Error("試合に参加していません。");
+    throw new Error("試合情報がありません。");
   }
 
   const { data, error } = await supabase.rpc(
@@ -955,58 +1001,76 @@ export async function finishMeeting() {
     throw new Error(error.message);
   }
 
-  if (!data?.success) {
-    throw new Error("投票を終了できませんでした。");
+  movementLocked = false;
+
+  if (data?.exiled_user_id) {
+    const exiled = players.get(data.exiled_user_id);
+
+    if (exiled) {
+      exiled.is_alive = false;
+      players.set(data.exiled_user_id, exiled);
+      renderPlayer(exiled);
+    }
   }
 
-  await broadcastEvent("game_event", {
-    type: "meeting_finished",
-    exiled_user_id: data.exiled_user_id || null,
-    sent_at: Date.now()
-  });
+  if (movementChannel) {
+    await movementChannel.send({
+      type: "broadcast",
+      event: "meeting_changed",
+      payload: {
+        phase: "finished"
+      }
+    });
+  }
+
+  updateGameMessage(
+    data?.exiled_user_id
+      ? "投票が終了しました。追放者がいます。"
+      : "投票が終了しました。追放者はいません。"
+  );
 
   return data;
 }
 
 
 /* =====================================================
-   ゲームイベント購読
-   ===================================================== */
+   死体情報
+===================================================== */
 
-export function onGameEvent(callback) {
-  if (typeof callback !== "function") {
-    return () => {};
+export function getNearbyDeadBodies(maxDistance = 5) {
+  const result = [];
+
+  for (const body of deadBodies.values()) {
+    const distance = distanceBetween(myPosition, body);
+
+    if (distance <= maxDistance) {
+      result.push({
+        ...body,
+        distance
+      });
+    }
   }
 
-  gameEventListeners.add(callback);
-
-  return () => {
-    gameEventListeners.delete(callback);
-  };
+  return result;
 }
 
 
 /* =====================================================
-   プレイヤー一覧
-   ===================================================== */
+   会議中の移動停止
+===================================================== */
 
-export function getLocalPlayers() {
-  return Array.from(players.values()).map(player => ({
-    ...player
-  }));
-}
+export function setMovementLocked(locked) {
+  movementLocked = Boolean(locked);
 
-export function getMyPosition() {
-  return {
-    x: myPosition.x,
-    y: myPosition.y
-  };
+  if (movementLocked) {
+    stopInput();
+  }
 }
 
 
 /* =====================================================
-   移動停止・終了
-   ===================================================== */
+   ゲーム画面の位置同期停止
+===================================================== */
 
 export async function stopMovement() {
   stopInput();
@@ -1022,9 +1086,9 @@ export async function stopMovement() {
     heartbeatTimer = null;
   }
 
-  if (positionSaveTimer) {
-    clearInterval(positionSaveTimer);
-    positionSaveTimer = null;
+  if (syncTimer) {
+    clearInterval(syncTimer);
+    syncTimer = null;
   }
 
   if (movementChannel) {
@@ -1043,8 +1107,9 @@ export async function stopMovement() {
   }
 
   players.clear();
+  deadBodies.clear();
 
-  const layer = getElement("player-layer");
+  const layer = document.getElementById("player-layer");
 
   if (layer) {
     layer.innerHTML = "";
@@ -1054,6 +1119,6 @@ export async function stopMovement() {
   currentUser = null;
   currentName = "";
 
-  positionSaveRunning = false;
-  lastPositionSaveTime = 0;
+  movementLocked = false;
+  mobileControlsReady = false;
 }
