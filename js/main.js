@@ -1,5 +1,10 @@
 
 import { supabase, loginAnonymously } from "./supabase.js";
+import {
+  installMatchFlow,
+  watchMatchRoom,
+  stopMatchFlow
+} from "./match-flow.js";
 
 import {
   setCurrentUser,
@@ -30,7 +35,9 @@ function showScreen(id) {
   const screens = [
     "login-screen",
     "lobby-screen",
-    "waiting-screen"
+    "waiting-screen",
+    "role-screen",
+    "game-screen"
   ];
 
   for (const screen of screens) {
@@ -72,7 +79,9 @@ function mapLabel(value) {
     : "POLUS";
 }
 
-/* ログイン */
+/* ==============================
+   ログイン
+============================== */
 
 async function login() {
   const name = $("display-name").value.trim();
@@ -104,7 +113,9 @@ async function login() {
     currentUser = await loginAnonymously();
 
     if (!currentUser?.id) {
-      throw new Error("ユーザー情報を取得できませんでした。");
+      throw new Error(
+        "ユーザー情報を取得できませんでした。"
+      );
     }
 
     displayName = name;
@@ -126,7 +137,10 @@ async function login() {
     roomRefreshTimer = setInterval(() => {
       if (!inRoom) {
         refreshRooms().catch(error => {
-          console.error("部屋一覧更新エラー:", error);
+          console.error(
+            "部屋一覧更新エラー:",
+            error
+          );
         });
       }
     }, 10000);
@@ -146,7 +160,9 @@ async function login() {
   }
 }
 
-/* 公開部屋一覧 */
+/* ==============================
+   公開部屋一覧
+============================== */
 
 async function refreshRooms() {
   const list = $("room-list");
@@ -172,7 +188,8 @@ async function refreshRooms() {
       const info = document.createElement("div");
 
       const title = document.createElement("strong");
-      title.textContent = "部屋コード：" + room.room_code;
+      title.textContent =
+        "部屋コード：" + room.room_code;
 
       const map = document.createElement("p");
       map.textContent =
@@ -203,7 +220,8 @@ async function refreshRooms() {
 
           message(
             "lobby-message",
-            "参加できませんでした: " + error.message
+            "参加できませんでした: " +
+            error.message
           );
 
         } finally {
@@ -224,7 +242,9 @@ async function refreshRooms() {
   }
 }
 
-/* 部屋作成 */
+/* ==============================
+   部屋作成
+============================== */
 
 async function createNewRoom() {
   $("create-room-button").disabled = true;
@@ -254,7 +274,9 @@ async function createNewRoom() {
   }
 }
 
-/* 部屋コード参加 */
+/* ==============================
+   部屋コード参加
+============================== */
 
 async function joinPrivateRoom() {
   const code = $("room-code-input").value
@@ -289,13 +311,19 @@ async function joinPrivateRoom() {
   }
 }
 
-/* 待機ロビーへ移動 */
+/* ==============================
+   待機ロビーへ移動
+============================== */
 
-async function enterWaitingRoom(room = getCurrentRoom()) {
+async function enterWaitingRoom(
+  room = getCurrentRoom()
+) {
   if (isEnteringRoom) return;
 
   if (!room) {
-    throw new Error("部屋情報を取得できませんでした。");
+    throw new Error(
+      "部屋情報を取得できませんでした。"
+    );
   }
 
   isEnteringRoom = true;
@@ -314,7 +342,8 @@ async function enterWaitingRoom(room = getCurrentRoom()) {
     $("current-discussion").textContent =
       room.discussion_seconds + "秒";
 
-    isHost = room.host_user_id === currentUser.id;
+    isHost =
+      room.host_user_id === currentUser.id;
 
     $("host-controls").classList.toggle(
       "hidden",
@@ -325,19 +354,27 @@ async function enterWaitingRoom(room = getCurrentRoom()) {
 
     message(
       "waiting-message",
-      "移動テストができます。"
+      "試合開始を待っています。"
     );
 
     await refreshMembers();
 
-    // 位置同期を開始
+    // ロビー内の位置同期
     await startLobbyMap(
       room,
       currentUser,
       safeName()
     );
 
-    // 入退室の同期を開始
+    // 試合開始・役職発表の監視
+    await watchMatchRoom(
+      room,
+      currentUser,
+      safeName(),
+      isHost
+    );
+
+    // 入退室の同期
     startRoomUpdates(async payload => {
       try {
         if (payload.table === "room_members") {
@@ -378,7 +415,8 @@ async function enterWaitingRoom(room = getCurrentRoom()) {
 
     message(
       "waiting-message",
-      "ロビーの準備に失敗しました: " + error.message
+      "ロビーの準備に失敗しました: " +
+      error.message
     );
 
   } finally {
@@ -386,7 +424,9 @@ async function enterWaitingRoom(room = getCurrentRoom()) {
   }
 }
 
-/* 参加者一覧 */
+/* ==============================
+   参加者一覧
+============================== */
 
 async function refreshMembers() {
   const members = await getRoomMembers();
@@ -428,7 +468,9 @@ async function refreshMembers() {
   }
 }
 
-/* 部屋が削除されたか確認 */
+/* ==============================
+   部屋が削除されたか確認
+============================== */
 
 async function checkRoomStillExists() {
   const room = getCurrentRoom();
@@ -453,6 +495,7 @@ async function checkRoomStillExists() {
   }
 
   if (!data) {
+    await stopMatchFlow();
     await stopLobbyMap();
 
     stopRoomUpdates();
@@ -471,12 +514,15 @@ async function checkRoomStillExists() {
   }
 }
 
-/* 部屋退出 */
+/* ==============================
+   部屋退出
+============================== */
 
 async function leaveCurrentRoom() {
   $("leave-room-button").disabled = true;
 
   try {
+    await stopMatchFlow();
     await leaveRoom();
 
     inRoom = false;
@@ -506,7 +552,9 @@ async function leaveCurrentRoom() {
   }
 }
 
-/* 部屋削除 */
+/* ==============================
+   部屋削除
+============================== */
 
 async function deleteCurrentRoomFromLobby() {
   if (!isHost) {
@@ -526,6 +574,7 @@ async function deleteCurrentRoomFromLobby() {
   $("delete-room-button").disabled = true;
 
   try {
+    await stopMatchFlow();
     await stopLobbyMap();
 
     stopRoomUpdates();
@@ -557,9 +606,20 @@ async function deleteCurrentRoomFromLobby() {
   }
 }
 
-/* ボタン設定 */
+/* ==============================
+   ボタン設定
+============================== */
 
 function setup() {
+  installMatchFlow();
+
+  window.addEventListener(
+    "match-flow:request-exit",
+    () => {
+      leaveCurrentRoom();
+    }
+  );
+
   $("login-button").addEventListener(
     "click",
     login
@@ -630,7 +690,9 @@ function setup() {
   );
 }
 
-/* 起動 */
+/* ==============================
+   起動
+============================== */
 
 async function initialize() {
   setup();
@@ -642,12 +704,18 @@ async function initialize() {
 
     if (error) throw error;
 
-    status("Supabase接続準備完了", "#34d399");
+    status(
+      "Supabase接続準備完了",
+      "#34d399"
+    );
 
   } catch (error) {
     console.error(error);
 
-    status("接続エラー", "#f87171");
+    status(
+      "接続エラー",
+      "#f87171"
+    );
   }
 }
 
